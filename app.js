@@ -1,4 +1,10 @@
-import { prepareTeacherContract2026_2, prepareTeacherContract2026_3, validateTeacherContractFormalization } from "./modules/teacher-contract-2026-2.js?v=2026-11-12.1";
+function biblioCatalogLabel(value) {
+  const labels = { "por-evaluar": "Por evaluar", todos: "Sin nivel específico", inicial: "Inicial", basico: "Básico", intermedio: "Intermedio", avanzado: "Avanzado", tecnica: "Técnica", metodo: "Método", "material-apoyo": "Material de apoyo", planificacion: "Planificación", "lectura-musical": "Lectura musical", "armonia-y-acordes": "Armonía y acordes", "coordinacion-e-independencia": "Coordinación e independencia", "afinacion-y-oido": "Afinación y oído", "interpretacion-y-ensamble": "Interpretación y ensamble", "cuidado-corporal": "Cuidado corporal", "planeacion-docente": "Planeación docente", "expresion-visual": "Expresión visual", "expresion-corporal": "Expresión corporal", "hoja-de-calculo": "Hoja de cálculo", numeros: "Números", presentacion: "Presentación", pdf: "PDF" };
+  return labels[value] || String(value || "").replaceAll("-", " ").replace(/^./, c => c.toUpperCase());
+}
+import { prepareTeacherContract2026_4, V4_DEFAULTS, SESSION_SCOPE, fullContractDate, coverageAtAcceptance, canonicalContractDocument, canonicalAcceptancePackage, validateContractV4 } from "./modules/teacher-contract-2026-4.js?v=2026-12-14.1";
+import { contractPrintHtml } from "./modules/contract-print.js?v=2026-12-14.1";
+import { prepareTeacherContract2026_2, prepareTeacherContract2026_3, validateTeacherContractFormalization } from "./modules/teacher-contract-2026-2.js?v=2026-12-14.1";
 import {
   DOSSIER_CATEGORIES, DOSSIER_STATUS_META, DOSSIER_SUMMARY_META,
   mergeRequirements, effectiveStatus, dossierSummary,
@@ -18,7 +24,7 @@ import {
    - Bitácoras de clase
 */
 
-const BUILD = "2026-11-12.2";
+const BUILD = "2026-12-14.1";
 const PENDING_CLASS_LOGS_URL = "https://bitacoras-pendientes-musicala.web.app/";
 const PENDING_CLASS_LOGS_COLLECTION = "expected_class_logs";
 
@@ -108,12 +114,15 @@ const TEACHER_CONTRACT_2026_2_TERM_FIELDS = [
   { name: "accountHolderDocument", label: "Documento del titular de la cuenta", group: "Economía" }
 ];
 function teacherContractFieldsFor(contract) {
-  return ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(String(contract?.version || ""))
-    ? [...TEACHER_CONTRACT_TERM_FIELDS.filter((field) => field.name !== "franjas").map((field) => field.name === "cuenta" ? { ...field, label: "Número de cuenta de EL CONTRATISTA" } : field), ...TEACHER_CONTRACT_2026_2_TERM_FIELDS]
+  return ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(String(contract?.version || ""))
+    ? [...TEACHER_CONTRACT_TERM_FIELDS.filter((field) => field.name !== "franjas").map((field) => field.name === "cuenta" ? { ...field, label: "Número de cuenta de EL CONTRATISTA" } : field), ...TEACHER_CONTRACT_2026_2_TERM_FIELDS, ...(contract.version === "2026.4" ? [
+      { name: "arlVerificationStatus", label: "Verificación ARL al aprobar este contrato", type: "select", options: ["Pendiente de verificación", "Confirmada"], group: "Seguridad social" },
+      { name: "arlSupportReference", label: "Referencia del soporte de afiliación de este vínculo (expediente)", group: "Seguridad social" }
+    ] : [])]
     : TEACHER_CONTRACT_TERM_FIELDS;
 }
 const OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS = new Set([
-  "contratistaDireccion", "accountHolderIsContractor", "arlNombre", "arlAffiliationDate", "arlCoverageStartDate"
+  "arlVerificationStatus", "arlSupportReference", "contratistaDireccion", "accountHolderIsContractor", "arlNombre", "arlAffiliationDate", "arlCoverageStartDate"
 ]);
 const TEACHER_CONTRACT_PENDING_LABEL = "pendiente por definir";
 const CONTRACT_MODALITY_OPTIONS = [
@@ -963,7 +972,9 @@ function bibliotecaSearchScore(recurso, query) {
     { text: recurso?.tema, weight: 8 },
     { text: recurso?.area, weight: 7 },
     { text: recurso?.tipo, weight: 4 },
+    { text: [recurso?.nivel, recurso?.categoria, recurso?.especialidad, recurso?.cancion?.artista, recurso?.cancion?.genero, recurso?.cancion?.tonalidad].filter(Boolean).join(" "), weight: 5 },
     { text: Array.isArray(recurso?.etiquetas) ? recurso.etiquetas.join(" ") : "", weight: 5 },
+    { text: [...(recurso?.objetivos || []), ...(recurso?.formatos || [])].join(" "), weight: 5 },
     { text: recurso?.descripcion, weight: 2 },
     { text: enlaces.flatMap((l) => [l?.titulo, l?.nombre, l?.tipo]).join(" "), weight: 3 },
     { text: enlaces.map((l) => l?.url).join(" "), weight: 1 }
@@ -1568,6 +1579,11 @@ function wireDrawerHandlers(auth) {
         const id = action.split(":")[1] || "";
         if (!id) return;
         handleButtonAction(id);
+        return;
+      }
+
+      if (action === "messages") {
+        applyHubTab("mensajes");
         return;
       }
 
@@ -6491,7 +6507,9 @@ function renderButtons(buttons = [], links = {}, profile = null) {
     .join("");
   const scheduleNudge = renderTeacherScheduleNudge();
 
-  const sections = groupBySection(filteredButtons);
+  const sections = groupBySection(filteredButtons.map((button) =>
+    ["studentMessages", "coordinationMessages"].includes(button.id)
+      ? { ...button, section: "Mensajes" } : button));
   const teacherName = (profile?.label || prettyName(APP_STATE.activeUser) || "Docente").trim();
   const firstName = teacherName.split(/\s+/)[0] || "Docente";
   const avatarInitial = (firstName.charAt(0) || "M").toUpperCase();
@@ -6510,18 +6528,38 @@ function renderButtons(buttons = [], links = {}, profile = null) {
         </div>
       </div>
 
-      <article class="heroShiftCard heroPetite">
+
+    </section>
+
+    <section class="classWorkflow" data-tab-scope="inicio" aria-label="Tu clase paso a paso">
+      <header class="workflowIntro"><h2>Tu clase, paso a paso</h2><p>Empieza por tu agenda y termina registrando lo que trabajaste.</p></header>
+      <article class="workflowStep">
+        <div class="workflowHeading"><span aria-hidden="true">1</span><h2>Antes de clase</h2></div>
+        <p>Revisa tus clases agendadas y prepara tu próxima sesión.</p>
+        <button class="workflowAction" type="button" data-wix-bookings>🗓️ Clases agendadas <span aria-hidden="true">→</span></button>
+        <div id="slot-nextclass" class="slotWrap">${renderNextClassCardHTML()}</div>
+      </article>
+      <article class="workflowStep">
+        <div class="workflowHeading"><span aria-hidden="true">2</span><h2>Durante clase</h2></div>
+        <p>Encuentra materiales y actividades para acompañar tu clase.</p>
+        <button class="workflowAction" type="button" data-id="bibliotecaRecursos">📚 Biblioteca de recursos <span aria-hidden="true">→</span></button>
+      </article>
+      <article class="workflowStep">
+        <div class="workflowHeading"><span aria-hidden="true">3</span><h2>Después de clase</h2></div>
+        <p>Registra lo trabajado y el seguimiento de cada estudiante.</p>
+        <a class="workflowAction" href="${escapeHtml(OFFICIAL_CLASS_LOG_URL)}" target="_blank" rel="noopener">📝 Bitácoras de clase <span aria-hidden="true">↗</span></a>
+        <div id="slot-pending" class="slotWrap">${renderPendingBannerHTML()}</div>
+      </article>
+    </section>
+      <article class="heroShiftCard heroPetite" data-tab-scope="inicio" style="grid-column: 1 / -1;">
         <p>☀️ Jornada de hoy</p>
         <h2>Registro de jornada</h2>
         ${scheduleNudge}
         ${heroActions ? `<div class="heroShiftActions">${heroActions}</div>` : ""}
       </article>
-    </section>
-
-    <div id="slot-contract-access" class="slotWrap" data-tab-scope="inicio" style="grid-column: 1 / -1;">${renderTeacherContractAccessHome()}</div>
-    <div id="slot-nextclass" class="slotWrap" data-tab-scope="inicio" style="grid-column: 1 / -1;">${renderNextClassCardHTML()}</div>
-    <div id="slot-pending" class="slotWrap" data-tab-scope="inicio" style="grid-column: 1 / -1;">${renderPendingBannerHTML()}</div>
-    <div id="slot-kpis" class="slotWrap" data-tab-scope="inicio" style="grid-column: 1 / -1;">${renderKpiRowHTML()}</div>
+    <div id="slot-contract-access" class="slotWrap" data-tab-scope="apps" style="grid-column: 1 / -1;">${renderTeacherContractAccessHome()}</div>
+    <div id="slot-kpis" class="slotWrap" data-tab-scope="apps" style="grid-column: 1 / -1;">${renderKpiRowHTML()}</div>
+    <header class="workflowIntro" data-tab-scope="mensajes" style="grid-column: 1 / -1;"><h1>Mensajes</h1><p>Elige el canal para leer y responder tus conversaciones.</p></header>
     <div id="slot-soporte" class="slotWrap" data-tab-scope="soporte" style="grid-column: 1 / -1;">${renderSoportePanelHTML()}</div>
     <div id="slot-perfil" class="slotWrap" data-tab-scope="perfil" style="grid-column: 1 / -1;">${renderPerfilPanelHTML()}</div>
 
@@ -6577,7 +6615,9 @@ function renderButtons(buttons = [], links = {}, profile = null) {
   }
 
   grid.innerHTML = html;
+  wireCalendarChooser(grid);
   updateStudentMessagesBadge(APP_STATE.unreadStudentMessages);
+  updateCoordinationMessagesBadge(APP_STATE.unreadCoordinationMessages);
   ensureMusiProfeBot();
   setupHubSearch(grid);
   ensureBottomNav();
@@ -6706,7 +6746,7 @@ function renderNextClassCardHTML() {
   const notifications = (agenda?.items || []).slice(0, 3)
     .map((item) => `<span>${escapeHtml(item)}</span>`).join("");
   return `
-    <button type="button" class="nextClassCard" data-slot="calendarUpdates" data-wix-bookings aria-label="Abrir Wix Bookings">
+    <button type="button" class="nextClassCard" data-slot="calendarUpdates" data-wix-bookings aria-label="Ver clases y salones o Calendario Musicala">
       <div class="nextClassIco" aria-hidden="true">📅</div>
       <div class="nextClassTxt">
         <p>Mi agenda</p>
@@ -6729,8 +6769,8 @@ function renderCalendarUpdatesHTML() {
   const detail = updates?.error
     ? "Actualiza la página en unos minutos."
     : count
-      ? "Toca para revisar los cambios en Wix Bookings."
-      : "Abrir Wix Bookings";
+      ? "Toca para elegir clases y salones o Calendario Musicala."
+      : "Ver clases y salones o Calendario Musicala";
   const latest = (updates?.items || []).slice(0, 2).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
   return `
     <button type="button" class="calendarUpdatesBanner" data-slot="calendarUpdates" data-wix-bookings>
@@ -6747,50 +6787,60 @@ function renderPendingBannerHTML() {
   const d = APP_STATE.hubData.pendingBitacoras;
   if (!d) {
     return `
-      <div class="pendingBanner pendingBannerLoading" data-slot="pendingBitacoras" aria-live="polite">
+      <button type="button" class="pendingBanner pendingBannerLoading" data-open-pending-bitacoras data-slot="pendingBitacoras" aria-live="polite">
         <span class="pendingDot">…</span>
         <span class="pendingTxt">
-          <strong>Consultando tus bitácoras…</strong>
+          <strong>Consultando tus bitácoras pendientes…</strong>
           <em>Estamos conectando tus indicadores.</em>
         </span>
-      </div>`;
+      </button>`;
   }
   if (d.authRequired) {
     return `
-      <button type="button" class="pendingBanner pendingBannerConnect" data-slot="pendingBitacoras" data-connect-pending>
+      <button type="button" class="pendingBanner pendingBannerConnect" data-slot="pendingBitacoras" data-open-pending-bitacoras>
         <span class="pendingDot" aria-hidden="true">↗</span>
         <span class="pendingTxt">
-          <strong>Conecta tus indicadores de bitácoras</strong>
-          <em>Usa la misma cuenta de Google del HUB. Solo tendrás que hacerlo una vez.</em>
+          <strong>Tus bitácoras pendientes: por consultar</strong>
+          <em>Usa la misma cuenta de Google del HUB. Conéctala desde las opciones de bitácoras.</em>
         </span>
-        <span class="pendingBannerAction">Conectar</span>
+        <span class="pendingBannerAction">Ver opciones ›</span>
       </button>`;
   }
   if (d.error) {
     return `
-      <button type="button" class="pendingBanner pendingBannerError" data-slot="pendingBitacoras" data-retry-pending>
+      <button type="button" class="pendingBanner pendingBannerError" data-slot="pendingBitacoras" data-open-pending-bitacoras>
         <span class="pendingDot" aria-hidden="true">!</span>
         <span class="pendingTxt">
-          <strong>No pudimos consultar tus bitácoras</strong>
-          <em>Toca para intentar de nuevo.</em>
+          <strong>Tus bitácoras pendientes: por consultar</strong>
+          <em>Puedes abrir tus bitácoras o reintentar desde las opciones.</em>
         </span>
-        <span class="pendingBannerAction">Reintentar</span>
+        <span class="pendingBannerAction">Ver opciones ›</span>
+      </button>`;
+  }
+  if (!d.expected) {
+    return `
+      <button type="button" class="pendingBanner" data-slot="pendingBitacoras" data-open-pending-bitacoras>
+        <span class="pendingDot" aria-hidden="true">—</span>
+        <span class="pendingTxt">
+          <strong>Tus bitácoras pendientes: por verificar</strong>
+          <em>Abre Bitácoras pendientes para revisar tus clases. Cumplimiento por verificar.</em>
+        </span>
+        <span class="pendingBannerAction">Revisar ›</span>
       </button>`;
   }
   const count = d?.count ?? null;
-  const compliance = Number.isFinite(Number(d?.compliance)) ? `${Number(d.compliance)}%` : "—";
+  const compliance = d?.compliance != null && Number.isFinite(Number(d.compliance)) ? `${Number(d.compliance)}%` : "—";
   const rank = Number(d?.rank) > 0
     ? `#${Number(d.rank)}${Number(d?.totalTeachers) > 0 ? ` de ${Number(d.totalTeachers)}` : ""}`
     : "—";
-  const title = Number(count) === 0
-    ? "¡Tus bitácoras están al día!"
-    : `Tienes ${escapeHtml(slotValue(count))} bitácora${Number(count) === 1 ? "" : "s"} pendiente${Number(count) === 1 ? "" : "s"}`;
+  const title = `Tienes ${escapeHtml(slotValue(count))} bitácora${Number(count) === 1 ? "" : "s"} pendiente${Number(count) === 1 ? "" : "s"}`;
   return `
     <button type="button" class="pendingBanner ${Number(count) === 0 ? "is-complete" : ""}" data-slot="pendingBitacoras" data-open-pending-bitacoras
       aria-label="${escapeHtml(title)}. Puesto ${rank}. Cumplimiento ${compliance}.">
       <span class="pendingDot">${escapeHtml(slotValue(count))}</span>
       <span class="pendingTxt">
         <strong>${title}</strong>
+        ${Number(count) === 0 ? "<em>¡Tus bitácoras están al día!</em>" : ""}
         <em class="pendingBannerStats">
           <span>Puesto <b>${escapeHtml(rank)}</b></span>
           <span>Cumplimiento <b>${escapeHtml(compliance)}</b></span>
@@ -7035,9 +7085,7 @@ function refreshHubDataUI() {
     const el = document.getElementById(id);
     if (el) el.innerHTML = fn();
   }
-  document.querySelectorAll("[data-wix-bookings]").forEach((button) => {
-    button.addEventListener("click", () => { window.location.href = WIX_BOOKINGS_URL; });
-  });
+  wireCalendarChooser();
   document.querySelectorAll("[data-connect-pending]").forEach((button) => {
     button.addEventListener("click", connectPendingBitacorasData);
   });
@@ -7045,12 +7093,40 @@ function refreshHubDataUI() {
     button.addEventListener("click", loadPendingBitacorasForActiveUser);
   });
   document.querySelectorAll("[data-open-pending-bitacoras]").forEach((button) => {
-    button.addEventListener("click", () => openExternal(PENDING_CLASS_LOGS_URL));
+    if (button.dataset.pendingBound) return;
+    button.dataset.pendingBound = "true";
+    button.addEventListener("click", openClassLogsChooser);
   });
 }
 
+function wireCalendarChooser(root = document) {
+  root.querySelectorAll("[data-wix-bookings]").forEach((button) => {
+    if (button.dataset.calendarBound) return;
+    button.dataset.calendarBound = "true";
+    button.addEventListener("click", openCalendarChooser);
+  });
+}
+
+function openCalendarChooser() {
+  const calendarUrl = String(APP_STATE.activeLinks?.calendario || HUB.GENERAL_LINKS.calendario);
+  const modal = openDrawerActionModal("Clases del día", `
+    <p class="classLogsHint">¿Qué quieres consultar?</p>
+    <div class="classLogsChoices">
+      <a class="classLogsChoice" href="${escapeHtml(WIX_BOOKINGS_URL)}" target="_blank" rel="noopener">
+        <span class="classLogsIcon" aria-hidden="true">🏫</span><strong>Clases y salones</strong><span>Consulta tus clases agendadas y los salones asignados.</span>
+      </a>
+      <a class="classLogsChoice" href="${escapeHtml(calendarUrl)}" target="_blank" rel="noopener">
+        <span class="classLogsIcon" aria-hidden="true">🗓️</span><strong>Calendario Musicala</strong><span>Consulta las fechas y actividades de Musicala.</span>
+      </a>
+    </div>
+  `);
+  modal.querySelector(".classLogsChoice")?.focus();
+}
+
 function pendingLogStatus(row = {}) {
-  return String(row.reconciliationStatus || "faltante").trim().toLowerCase();
+  const status = String(row.reconciliationStatus || "faltante").trim().toLowerCase();
+  return ["ok", "faltante", "parcial_grupal", "revisar", "duplicada", "profe_distinto", "hora_diferente", "extra", "inasistencia"].includes(status)
+    ? status : "faltante";
 }
 
 function pendingLogSessionKey(row = {}) {
@@ -7072,7 +7148,7 @@ function summarizePendingLogRows(rows = []) {
   });
   const compliance = countable.length
     ? Math.round(((countable.length - missing.length) / countable.length) * 1000) / 10
-    : 100;
+    : null;
   return {
     expected: countable.length,
     missing: missing.length,
@@ -7112,36 +7188,91 @@ function rankPendingTeachers(rows = [], activeEmail = "") {
   return { rank, totalTeachers: ranked.length };
 }
 
+let pendingBitacorasRequest = 0;
+
+function pendingDataWithTimeout(promise, milliseconds = 12000) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error("La consulta de bitácoras tardó demasiado.");
+        error.code = "pending/timeout";
+        reject(error);
+      }, milliseconds);
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+
+function openClassLogsChooser() {
+  const state = APP_STATE.hubData.pendingBitacoras;
+  const modal = openDrawerActionModal("Bitácoras", `
+    <p class="classLogsHint">¿Qué quieres consultar?</p>
+    <div class="classLogsChoices">
+      <a class="classLogsChoice" href="${escapeHtml(PENDING_CLASS_LOGS_URL)}" target="_blank" rel="noopener">
+        <span class="classLogsIcon" aria-hidden="true">📋</span><strong>Bitácoras pendientes</strong><span>Revisa las clases que te faltan por registrar.</span>
+      </a>
+      <a class="classLogsChoice" href="${escapeHtml(OFFICIAL_CLASS_LOG_URL)}" target="_blank" rel="noopener">
+        <span class="classLogsIcon" aria-hidden="true">📝</span><strong>Bitácoras de clase</strong><span>Consulta y registra el proceso de tus estudiantes.</span>
+      </a>
+    </div>
+    <p class="classLogsHint" role="status" data-indicator-status>${state?.authRequired ? "Conecta tu cuenta académica para ver tus indicadores aquí." : state?.error ? "No se pudieron cargar los indicadores. Puedes reintentar o abrir los aplicativos." : !state ? "Los indicadores se están consultando. Puedes abrir cualquiera de las dos opciones." : !state.expected ? "No hay registros sincronizados para tu correo. Coordinación debe verificar la sincronización de pendientes." : "Los indicadores corresponden a los registros sincronizados de tu cuenta."}</p>
+    <button class="btnGhost" type="button" data-refresh-indicators>${state?.authRequired ? "Conectar indicadores" : "Actualizar indicadores"}</button>
+  `);
+  const refresh = modal.querySelector("[data-refresh-indicators]");
+  refresh.addEventListener("click", async () => {
+    refresh.disabled = true;
+    try {
+      await connectStudentsMessages();
+      await loadPendingBitacorasForActiveUser();
+      const updated = APP_STATE.hubData.pendingBitacoras;
+      modal.querySelector("[data-indicator-status]").textContent = updated?.authRequired ? "Conecta la misma cuenta que usas en el HUB." : updated?.error ? "No se pudieron actualizar los indicadores. Revisa tu conexión y los permisos de tu cuenta." : updated?.expected ? "Indicadores actualizados." : "No hay registros sincronizados para tu correo. Coordinación debe verificar la sincronización de pendientes.";
+    } catch (error) {
+      modal.querySelector("[data-indicator-status]").textContent = error?.code === "auth/popup-closed-by-user" ? "Conexión cancelada. Puedes seguir usando las dos opciones." : "No se pudo conectar la cuenta. Intenta nuevamente.";
+    } finally {
+      refresh.disabled = false;
+    }
+  });
+  modal.querySelector(".classLogsChoice")?.focus();
+}
+
 async function loadPendingBitacorasForActiveUser() {
+  const request = ++pendingBitacorasRequest;
   const email = emailKey(APP_STATE.activeUser);
   if (!email) return;
+  const isCurrentUser = () => request === pendingBitacorasRequest
+    && emailKey(APP_STATE.activeUser) === email
+    && emailKey(APP_STATE.studentsAuth?.currentUser) === email;
   ensureStudentsServices();
-  if (emailKey(APP_STATE.studentsAuth?.currentUser) !== email) {
-    setHubData("pendingBitacoras", { authRequired: true, email });
-    return;
-  }
   try {
-    const ownSnapshot = await getDocs(query(
+    // Esperar la restauración de Firebase evita pedir otra conexión antes de tiempo.
+    await pendingDataWithTimeout(APP_STATE.studentsAuth.authStateReady());
+    if (request !== pendingBitacorasRequest || emailKey(APP_STATE.activeUser) !== email) return;
+    if (emailKey(APP_STATE.studentsAuth.currentUser) !== email) {
+      setHubData("pendingBitacoras", { authRequired: true, email });
+      return;
+    }
+    setHubData("pendingBitacoras", null);
+    const ownSnapshot = await pendingDataWithTimeout(getDocsFromServer(query(
       collection(APP_STATE.studentsDb, PENDING_CLASS_LOGS_COLLECTION),
       where("profesorEmail", "==", email)
-    ));
+    )));
     const ownRows = ownSnapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
-    const summary = summarizePendingLogRows(ownRows);
-    let ranking = { rank: null, totalTeachers: 0 };
+    if (!isCurrentUser()) return;
+    const summary = { ...summarizePendingLogRows(ownRows), rank: null, totalTeachers: 0, email, sourceUrl: PENDING_CLASS_LOGS_URL };
+    // Mostrar primero lo propio. El ranking nunca bloquea el indicador.
+    setHubData("pendingBitacoras", summary);
+    if (!isAdminUser()) return;
     try {
-      const allSnapshot = await getDocs(collection(APP_STATE.studentsDb, PENDING_CLASS_LOGS_COLLECTION));
-      ranking = rankPendingTeachers(allSnapshot.docs.map((item) => ({ id: item.id, ...item.data() })), email);
+      const allSnapshot = await pendingDataWithTimeout(getDocsFromServer(collection(APP_STATE.studentsDb, PENDING_CLASS_LOGS_COLLECTION)));
+      if (!isCurrentUser()) return;
+      setHubData("pendingBitacoras", { ...summary, ...rankPendingTeachers(allSnapshot.docs.map((item) => ({ id: item.id, ...item.data() })), email) });
     } catch (rankingError) {
       console.info("El ranking general no está disponible para este perfil.", rankingError?.code || rankingError);
     }
-    setHubData("pendingBitacoras", {
-      ...summary,
-      ...ranking,
-      email,
-      sourceUrl: PENDING_CLASS_LOGS_URL
-    });
   } catch (error) {
     console.warn("No se pudieron cargar los indicadores de bitácoras", error);
+    if (request !== pendingBitacorasRequest || emailKey(APP_STATE.activeUser) !== email) return;
     setHubData("pendingBitacoras", { error: true, email });
   }
 }
@@ -7220,7 +7351,8 @@ async function loadCalendarUpdatesForActiveUser() {
 // Navegación inferior estilo app (Inicio / Académico / Apps).
 // Cada pestaña muestra un subconjunto de secciones del grid; "apps" muestra todo.
 const HUB_TAB_SECTIONS = {
-  inicio: ["Mi trabajo hoy"],
+  inicio: [],
+  mensajes: ["Mensajes"],
   apps: null,
   soporte: [],
   perfil: []
@@ -7238,6 +7370,9 @@ function ensureBottomNav() {
   nav.innerHTML = `
     <button class="hubNavBtn" type="button" data-tab="inicio" aria-label="Inicio">
       <span class="hubNavIco" aria-hidden="true">🏠</span><span class="hubNavTxt">Inicio</span>
+    </button>
+    <button class="hubNavBtn" type="button" data-tab="mensajes" aria-label="Mensajes">
+      <span class="hubNavIco" aria-hidden="true">💬</span><span class="hubNavTxt">Mensajes</span>
     </button>
     <button class="hubNavBtn" type="button" data-tab="apps" aria-label="Apps">
       <span class="hubNavIco" aria-hidden="true">🔲</span><span class="hubNavTxt">Apps</span>
@@ -8197,6 +8332,11 @@ function mergeContractDefaults(saved) {
       merged[key] = clean;
     });
   }
+  // Las versiones nuevas pueden referirse al manual sin tener todavía sus
+  // valores guardados. Mantener las claves permite editarlas y detectar el pendiente.
+  for (const key of ["MANUAL_VERSION", "MANUAL_FECHA", "MANUAL_CAMBIOS"]) {
+    if (!(key in merged)) merged[key] = "{{PENDIENTE_DEFINIR}}";
+  }
   return merged;
 }
 
@@ -8219,7 +8359,7 @@ function normalizeTeacherContract(raw = {}) {
     // Un valor guardado que quedó vacío o sin definir no debe tapar el valor
     // institucional que trae la app: si así fuera, actualizar la plantilla no
     // serviría de nada en cuanto alguien hubiera guardado una sola vez.
-    defaults: mergeContractDefaults(raw.defaults),
+    defaults: raw.version === "2026.4" ? { ...V4_DEFAULTS, ...(raw.defaults || {}) } : mergeContractDefaults(raw.defaults),
     updatedAtClient: raw.updatedAtClient || 0,
     updatedBy: String(raw.updatedBy || "")
   };
@@ -8273,11 +8413,20 @@ function buildTeacherContractVariables(contract, terms) {
   teacherContractFieldsFor(contract).forEach((field) => {
     const raw = String(terms?.[field.name] ?? "").trim();
     let value = raw;
-    if (!value) value = ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(String(contract?.version)) && field.name.startsWith("arl") ? "Pendiente de confirmación" : OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) ? "No aplica" : TEACHER_CONTRACT_PENDING_LABEL;
-    else if (field.type === "date") value = longDateLabel(value);
+    if (!value) value = ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(String(contract?.version)) && field.name.startsWith("arl") ? "Pendiente de confirmación" : OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) ? "No aplica" : TEACHER_CONTRACT_PENDING_LABEL;
+    else if (field.type === "date") value = contract.version === "2026.4" ? fullContractDate(value) : longDateLabel(value);
     values[teacherContractVariableName(field.name)] = value;
   });
 
+  if (contract.version === "2026.4") {
+    const coverage = coverageAtAcceptance(terms);
+    values.ARL_NOMBRE = coverage.declaredArl;
+    values.ARL_RISK_CLASS = coverage.risk;
+    values.ARL_AFFILIATION_DATE = coverage.affiliation;
+    values.ARL_COVERAGE_START_DATE = coverage.start;
+    values.ARL_VERIFICATION_STATUS = coverage.status;
+    values.ARL_SUPPORT_REFERENCE = coverage.reference;
+  }
   return values;
 }
 
@@ -8298,7 +8447,7 @@ function buildTeacherContractAnnexA(values, contract) {
     grupos.get(field.group).push(`${field.label}: ${values[teacherContractVariableName(field.name)]}`);
   });
 
-  lines.push(`Contratante: ${values.RAZON_SOCIAL}, NIT ${values.NIT}`);
+  lines.push(`Contratante: ${values.RAZON_SOCIAL}, NIT ${values.NIT}${contract.version === "2026.4" ? `-${values.NIT_DV}` : ""}`);
   lines.push(`Duración de la sesión: ${values.DURACION_SESION} minutos`);
   lines.push(`Sede de Musicala: ${values.SEDE_DIRECCION}`);
   lines.push(`Responsable contractual: ${values.SUPERVISOR}`);
@@ -8308,8 +8457,12 @@ function buildTeacherContractAnnexA(values, contract) {
     items.forEach((item) => lines.push(item));
   });
 
+  if (contract.version === "2026.4") {
+    lines.push("Tipo de vinculación pactada: independiente por prestación de servicios; prevalece la realidad de su ejecución.");
+    lines.push("La ARL informada es una declaración del contratista. Solo los datos identificados como confirmados corresponden a la verificación de Musicala. Este estado se conserva al aceptar; novedades posteriores van al expediente administrativo. Pendiente de verificación no habilita actividades que requieran cobertura obligatoria.");
+  }
   lines.push("## Qué comprende el valor por sesión");
-  lines.push("Planeación, realización de la sesión, registro de bitácora y asistencia, informe periódico y acompañamiento a muestras de proceso dentro de la franja programada.");
+  lines.push(contract.version === "2026.4" ? SESSION_SCOPE : "Planeación, realización de la sesión, registro de bitácora y asistencia, informe periódico y acompañamiento a muestras de proceso dentro de la franja programada.");
   lines.push("## Qué no comprende");
   lines.push("Cualquier otra actividad, y cualquiera de las anteriores fuera de la franja programada: muestras, ensayos, eventos, presentaciones, reuniones y capacitaciones en horario adicional. Se pagan aparte, con acuerdo previo y escrito.");
   lines.push("## Mínimo garantizado");
@@ -8323,6 +8476,9 @@ function buildTeacherContractAnnexA(values, contract) {
 // Documento completo y resuelto: es lo que se lee, lo que se firma y lo que
 // queda congelado en el snapshot.
 function buildTeacherContractDocument(contract = getTeacherContract(), terms = null) {
+  if (contract.version === "2026.4" && terms?.approvedForSignature && terms.approvedVersion === contract.version && terms.approvedSnapshot) {
+    return { ...terms.approvedSnapshot, pendingCount: 0 };
+  }
   const values = buildTeacherContractVariables(contract, terms);
   const sections = [
     { id: "CONTRATO", title: contract.title, body: resolveTeacherContractText(contract.body, values), declaration: "" },
@@ -8331,7 +8487,7 @@ function buildTeacherContractDocument(contract = getTeacherContract(), terms = n
       id: annex.id,
       title: annex.title,
       body: resolveTeacherContractText(annex.body, values),
-      declaration: annex.declaration || ""
+      declaration: resolveTeacherContractText(annex.declaration || "", values)
     }))
   ];
 
@@ -8340,7 +8496,7 @@ function buildTeacherContractDocument(contract = getTeacherContract(), terms = n
     title: contract.title,
     intro: resolveTeacherContractText(contract.intro, values),
     sections,
-    pendingCount: sections.reduce((total, section) => total + (section.body.split(TEACHER_CONTRACT_PENDING_LABEL).length - 1), 0)
+    pendingCount: [contract.title, resolveTeacherContractText(contract.intro, values), ...sections.flatMap(section => [section.body, section.declaration])].reduce((total, text) => total + (String(text).split(TEACHER_CONTRACT_PENDING_LABEL).length - 1), 0)
   };
 }
 
@@ -8402,7 +8558,7 @@ async function readPreviousTeacherContractSignature(email, version) {
 
 async function loadMyTeacherContractHistory() {
   const email = emailKey(APP_STATE.activeUser);
-  const versions = ["2026.1", "2026.2", "2026.3"].filter((version) => version !== String(getTeacherContract().version));
+  const versions = ["2026.1", "2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].filter((version) => version !== String(getTeacherContract().version));
   const snapshots = await Promise.all(versions.map((version) => readPreviousTeacherContractSignature(email, version)));
   APP_STATE.contract.history = snapshots.filter(Boolean);
   return APP_STATE.contract.history;
@@ -8422,6 +8578,7 @@ async function computeTeacherContractHash(text) {
 }
 
 function teacherContractSnapshotText(documento) {
+  if (documento.version === "2026.4") return canonicalContractDocument(documento);
   return [
     documento.title,
     `Versión ${documento.version}`,
@@ -8546,7 +8703,7 @@ async function openTeacherContract() {
     await loadMyTeacherContractSignature(true);
     await loadDossierRequirements();
     await loadDossierFor(emailKey(APP_STATE.activeUser), { force: true });
-    if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(String(getTeacherContract().version))) await loadMyTeacherContractHistory();
+    if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(String(getTeacherContract().version))) await loadMyTeacherContractHistory();
   } catch (error) {
     console.error("No se pudo abrir el contrato", error);
   }
@@ -8648,9 +8805,11 @@ function renderTeacherContractView(overlay) {
         <span class="supportStatus ${signature ? "supportStatus-accepted" : "supportStatus-pending_acceptance"}">${signature ? "Firmado" : "Sin firmar"}</span>
       </div>
       <p class="adminNote">Versión ${escapeHtml(documento.version)} · ${escapeHtml(String(documento.sections.length))} secciones. Toca cada título para abrirlo.</p>
+      ${documento.version === "2026.4" ? '<p class="adminNote">La firma es una aceptación documental. La habilitación para ejecutar actividades requiere verificar por separado cobertura ARL y los demás requisitos vigentes en el expediente.</p>' : ""}
       <div class="contractDoc">${renderTeacherContractSections(documento)}</div>
       <div class="contractActions">
         <button class="btnGhost" type="button" id="contractPrint">Descargar o imprimir</button>
+        ${signature?.version === "2026.4" ? '<button class="btnGhost" type="button" id="contractEvidenceDownload">Descargar evidencias</button>' : ""}
       </div>
     </section>
     ${actionHtml}
@@ -8664,6 +8823,7 @@ function renderTeacherContractView(overlay) {
     onChange: async () => { await loadDossierFor(emailKey(APP_STATE.activeUser), { force: true }); renderTeacherContractView(overlay); }
   });
   $("#contractPrint", overlay)?.addEventListener("click", () => printTeacherContract(documento, signature));
+  $("#contractEvidenceDownload", overlay)?.addEventListener("click", () => downloadTeacherContractEvidence(signature));
   overlay.querySelectorAll("[data-contract-history-print]").forEach((button) => button.addEventListener("click", async () => {
     const item = APP_STATE.contract.history.find((entry) => entry.id === button.dataset.contractHistoryPrint);
     if (!item?.snapshot?.sections?.length) { toast("No encontré la copia histórica completa."); return; }
@@ -8799,7 +8959,7 @@ function teacherContractStatements(documento) {
     { id: "E_SIGNATURE_AGREEMENT_ACCEPTED", field: "ackSignature", text: "Acepto utilizar el mecanismo de firma electrónica definido por Musicala y mantener bajo mi control sus credenciales." },
     { id: "FULL_CONTRACT_ACCEPTED", field: "ackContract", text: "He tenido acceso al contrato completo, sus condiciones particulares y anexos, y acepto obligarme conforme a su contenido." },
     ...(documento.version === TEACHER_NOTICE_CONTRACT_VERSION ? [{ id: "OPERATIONAL_NOTICES", field: "ackOperationalNotices", text: "Autorizo recibir los avisos operativos y recordatorios automáticos de Musicala sobre mis clases y actividades, en los canales y para las finalidades de la cláusula 11.9." }] : []),
-    ...(["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(documento.version) ? [{ id: "PRIOR_START_AND_ARL", field: "ackPriorStartArl", text: "Revisé la fecha de inicio y las condiciones documentadas. Entiendo que la firma se registra hoy y que los datos de ARL pendientes no acreditan afiliación ni cobertura." }] : []),
+    ...(["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(documento.version) ? [{ id: "PRIOR_START_AND_ARL", field: "ackPriorStartArl", text: "Revisé la fecha de inicio y las condiciones documentadas. Entiendo que la firma se registra hoy y que los datos de ARL pendientes no acreditan afiliación ni cobertura." }] : []),
     ...documento.sections
       .filter((section) => section.declaration)
       .map((section) => ({ id: `ANNEX_${section.id}_ACKNOWLEDGED`, field: `ackAnnex${section.id}`, text: section.declaration }))
@@ -8831,7 +8991,96 @@ function renderTeacherContractSignForm(documento, terms) {
     </section>`;
 }
 
+function stableContractJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableContractJson).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableContractJson(value[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+
+async function approveTeacherContractV4(email, contract, values, documento) {
+  const existing = await getDocFromServer(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(email, "2026.4")));
+  if (existing.exists()) throw new Error("La docente ya aceptó esta versión. Los cambios contractuales requieren un otrosí o una nueva versión; las novedades ARL van al expediente.");
+  const actorEmail = emailKey(APP_STATE.activeUser);
+  if (actorEmail !== String(contract.defaults.REPRESENTANTE_EMAIL || "").toLowerCase().trim()) throw new Error("La aceptación de Musicala debe hacerse desde la cuenta indicada para el representante autorizado en Valores institucionales.");
+  const statement = `Declaro actuar como ${contract.defaults.REPRESENTANTE_CALIDAD} de ${contract.defaults.RAZON_SOCIAL}, con facultades para aceptar este contrato. He revisado y acepto el texto íntegro 2026.4 y sus siete anexos para ${values.contratistaNombre}. Esta aceptación no certifica cobertura ARL pendiente.`;
+  if (!confirm(`${statement}\n\nCuenta: ${actorEmail}\nRepresentante: ${contract.defaults.REPRESENTANTE_LEGAL}\nDocumento: ${contract.defaults.REPRESENTANTE_DOCUMENTO}\n\n¿Aceptar expresamente por Musicala y habilitar a la docente?`)) throw new Error("La aceptación de Musicala quedó pendiente.");
+  const id = crypto.randomUUID();
+  const contentHash = await computeTeacherContractHash(canonicalContractDocument(documento));
+  const sourceHash = await computeTeacherContractHash(stableContractJson(contract));
+  if (!contentHash || !sourceHash) throw new Error("No se pudo calcular la integridad de la oferta.");
+  const offer = { id, teacherEmail: email, version: "2026.4", uid: APP_STATE.activeUser.uid, email: actorEmail,
+    representativeName: contract.defaults.REPRESENTANTE_LEGAL, representativeDocument: contract.defaults.REPRESENTANTE_DOCUMENTO,
+    representativeCapacity: contract.defaults.REPRESENTANTE_CALIDAD, statement, snapshot: documento, contentHash, sourceHash, sourceUpdatedAtClient: contract.updatedAtClient, requiredStatements: teacherContractStatements(documento).map(s => ({ statementId: s.id, exactText: s.text })) };
+  const offerHash = await computeTeacherContractHash(stableContractJson(offer));
+  await runTransaction(APP_STATE.db, async transaction => {
+    const termsRef = doc(APP_STATE.db, TEACHER_CONTRACT_TERMS_COLLECTION, email);
+    const templateRef = doc(APP_STATE.db, "app_config", TEACHER_CONTRACT_DOC_ID);
+    const [termsSnap, templateSnap] = await Promise.all([transaction.get(termsRef), transaction.get(templateRef)]);
+    if (!templateSnap.exists() || !termsSnap.exists()) throw new Error("Faltan datos para aceptar la oferta.");
+    const current = normalizeTeacherContract(templateSnap.data());
+    if (await computeTeacherContractHash(stableContractJson(current)) !== sourceHash || await computeTeacherContractHash(canonicalContractDocument(buildTeacherContractDocument(current, { ...termsSnap.data(), approvedForSignature: false }))) !== contentHash) throw new Error("El contrato cambió durante la revisión. Recarga antes de aceptar.");
+    transaction.set(doc(APP_STATE.db, "teacherContractOffers", id), { ...offer, offerHash, acceptedAt: serverTimestamp() });
+    transaction.set(termsRef, { approvalStatus: "approved", approvedForSignature: true, approvedVersion: "2026.4", approvedAt: serverTimestamp(), approvedAtClient: Date.now(), approvedBy: actorEmail, approvedOfferId: id, approvedSnapshot: documento, approvedContentHash: contentHash }, { merge: true });
+  });
+}
+
+function wireTeacherContractV4Sign(overlay, documento) {
+  const button = $("#contractSign", overlay);
+  if (!button) return;
+  button.addEventListener("click", async () => {
+    const values = {};
+    overlay.querySelectorAll("[data-contract-sign]").forEach(input => { values[input.dataset.contractSign] = input.value.trim(); });
+    const accepted = teacherContractStatements(documento).map(statement => ({ ...statement, checked: overlay.querySelector(`[data-contract-ack="${statement.field}"]`)?.checked }));
+    if (!values.fullName || !values.documentId || accepted.some(s => !s.checked)) { toast("Completa tu identificación y acepta expresamente cada casilla."); return; }
+    if (!confirm("Aceptas la versión 2026.4 y sus siete anexos. Se conservará el documento que estás viendo con tu cuenta y la fecha real del servidor. Esto no certifica cobertura ARL.")) return;
+    button.disabled = true; button.textContent = "Registrando aceptación…";
+    try {
+      const email = emailKey(APP_STATE.activeUser);
+      const contentHash = await computeTeacherContractHash(canonicalContractDocument(documento));
+      if (!contentHash) throw new Error("No se pudo calcular la huella del documento.");
+      let parentContractId = null;
+      for (const version of ["2026.3", "2026.2", "2026.1"]) {
+        const previous = await getDocFromServer(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(email, version)));
+        if (previous.exists()) { parentContractId = previous.data().contractId || previous.id; break; }
+      }
+      const id = teacherContractSignatureId(email, "2026.4");
+      const signatureRef = doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, id);
+      const contractId = crypto.randomUUID();
+      await runTransaction(APP_STATE.db, async transaction => {
+        const [termsSnap, templateSnap] = await Promise.all([
+          transaction.get(doc(APP_STATE.db, TEACHER_CONTRACT_TERMS_COLLECTION, email)),
+          transaction.get(doc(APP_STATE.db, "app_config", TEACHER_CONTRACT_DOC_ID))
+        ]);
+        const terms = termsSnap.data();
+        if (!terms?.approvedForSignature || terms.approvedVersion !== "2026.4" || !terms.approvedOfferId) throw new Error("La aprobación no está vigente. Pide a coordinación que revise el contrato.");
+        const offerSnap = await transaction.get(doc(APP_STATE.db, "teacherContractOffers", terms.approvedOfferId));
+        if (!offerSnap.exists() || !templateSnap.exists()) throw new Error("No fue posible verificar la oferta de Musicala.");
+        const offer = offerSnap.data();
+        const { acceptedAt, offerHash, ...offerContent } = offer;
+        if (!acceptedAt || offer.teacherEmail !== email || offer.version !== "2026.4" || offer.contentHash !== contentHash || await computeTeacherContractHash(stableContractJson(offerContent)) !== offerHash || await computeTeacherContractHash(stableContractJson(normalizeTeacherContract(templateSnap.data()))) !== offer.sourceHash) throw new Error("La oferta cambió o su integridad no coincide. Recarga el contrato antes de firmar.");
+        if (values.documentId.replace(/[^\p{L}\p{N}]/gu, "").toUpperCase() !== String(terms.contratistaDocumento).replace(/[^\p{L}\p{N}]/gu, "").toUpperCase() || values.fullName.normalize("NFKC").toLocaleLowerCase("es").trim() !== String(terms.contratistaNombre).normalize("NFKC").toLocaleLowerCase("es").trim()) throw new Error("La identificación debe coincidir con el Anexo A; pide corregirla si es necesario.");
+        const evidence = { contractId, parentContractId, uid: APP_STATE.activeUser.uid, email, fullName: terms.contratistaNombre, documentId: terms.contratistaDocumento,
+          offerId: terms.approvedOfferId, offerHash, acceptedStatements: accepted.map(s => ({ statementId: s.id, exactText: s.text })) };
+        const acceptanceHash = await computeTeacherContractHash(canonicalAcceptancePackage(documento, evidence));
+        if (!acceptanceHash || stableContractJson(evidence.acceptedStatements) !== stableContractJson(offer.requiredStatements)) throw new Error("Las manifestaciones cambiaron; recarga el contrato antes de aceptar.");
+        transaction.set(signatureRef, { ...evidence, version: "2026.4", contractTitle: documento.title, accepted: true,
+          snapshot: documento, contentHash, acceptanceHash, hashSchema: "musicala.contract-document.v1", acceptanceSchema: "musicala.contract-acceptance.v1",
+          contractorOffer: offer, documentReadConfirmed: true, manualReferenceAcknowledged: true,
+          acceptedAt: serverTimestamp(), signedAt: serverTimestamp(), readConfirmedAt: serverTimestamp(),
+          acceptedByUserId: APP_STATE.activeUser.uid, acceptedByEmail: email, timezone: "America/Bogota",
+          userAgent: String(navigator.userAgent || "").slice(0, 300) });
+      });
+      const saved = await getDocFromServer(signatureRef);
+      if (!saved.exists() || !saved.data().acceptedAt || saved.data().contentHash !== contentHash) throw new Error("No se pudo confirmar el registro en el servidor. Recarga antes de reintentar.");
+      APP_STATE.contract.signature = { id: saved.id, ...saved.data() }; APP_STATE.contract.signatureLoaded = true;
+      toast("Aceptación guardada y verificada en el servidor."); renderTeacherContractView(overlay);
+    } catch (error) { console.error(error); toast(error.message || "No se pudo registrar la aceptación."); button.disabled = false; button.textContent = "Firmar y aceptar"; }
+  });
+}
+
+
 function wireTeacherContractSignForm(overlay, documento) {
+  if (documento.version === "2026.4") return wireTeacherContractV4Sign(overlay, documento);
   const button = $("#contractSign", overlay);
   if (!button) return;
   button.addEventListener("click", async () => {
@@ -8848,13 +9097,13 @@ function wireTeacherContractSignForm(overlay, documento) {
       toast("Escribe tu nombre completo y tu número de documento.");
       return;
     }
-    if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)) {
+    if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version)) {
       const formalization = validateTeacherContractFormalization({
         terms,
         representativeDocument: contract.defaults?.REPRESENTANTE_DOCUMENTO,
         today: bogotaParts().date,
         signatureDate: bogotaParts().date,
-        allowPriorStartAndPendingArl: ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)
+        allowPriorStartAndPendingArl: ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version)
       });
       if (!formalization.valid) {
         toast(formalization.errors[0]);
@@ -8879,8 +9128,10 @@ function wireTeacherContractSignForm(overlay, documento) {
       if (!contentHash) throw new Error("No se pudo calcular la huella SHA-256 del documento.");
       const contractId = crypto.randomUUID();
       let parentContractId = null;
-      if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)) {
-        const previousVersions = contract.version === TEACHER_NOTICE_CONTRACT_VERSION
+      if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version)) {
+        const previousVersions = contract.version === "2026.4"
+          ? [TEACHER_NOTICE_CONTRACT_VERSION, "2026.3", "2026.2", "2026.1"]
+          : contract.version === TEACHER_NOTICE_CONTRACT_VERSION
           ? ["2026.3", "2026.2", "2026.1"]
           : contract.version === "2026.3" ? ["2026.2", "2026.1"] : ["2026.1"];
         for (const previousVersion of previousVersions) {
@@ -8904,8 +9155,8 @@ function wireTeacherContractSignForm(overlay, documento) {
         documentReadConfirmed: true,
         readConfirmedAt: serverTimestamp(),
         readConfirmedAtClient: Date.now(),
-        manualVersion: ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? contract.defaults?.MANUAL_VERSION || null : null,
-        manualReadConfirmed: ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? true : null,
+        manualVersion: ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) ? contract.defaults?.MANUAL_VERSION || null : null,
+        manualReadConfirmed: ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) ? true : null,
         acceptedStatements: accepted,
         // Snapshot íntegro de lo que la persona vio y aceptó.
         snapshot: {
@@ -8937,39 +9188,31 @@ function wireTeacherContractSignForm(overlay, documento) {
   });
 }
 
-function printTeacherContract(documento, signature = null) {
+function downloadTeacherContractEvidence(signature) {
+  if (!signature?.snapshot || signature.version !== "2026.4") return;
+  const payload = { ...signature, referencePath: `${TEACHER_CONTRACT_SIGNATURES_COLLECTION}/${signature.id || teacherContractSignatureId(signature.email, signature.version)}` };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }));
+  const link = document.createElement("a"); link.href = url; link.download = `contrato-${signature.version}-${signature.contractId}-evidencias.json`;
+  document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function printTeacherContract(documento, signature = null) {
   const win = window.open("", "_blank");
   if (!win) { toast("Tu navegador bloqueó la ventana de impresión."); return; }
-  win.document.write(`
-    <html><head><meta charset="utf-8"><title>${escapeHtml(documento.title)}</title>
-    <style>
-      @page{size:letter;margin:18mm 17mm 20mm;}
-      body{font-family:Arial,Helvetica,sans-serif;max-width:720px;margin:0 auto;padding:0;color:#10223a;line-height:1.5;font-size:11pt;}
-      h1{font-size:20px;line-height:1.2;margin:0 0 14px;} h2{font-size:16px;margin:26px 0 6px;border-top:1px solid #ccc;padding-top:14px;page-break-after:avoid;break-after:avoid;}
-      h4{margin:16px 0 4px;font-size:14px;page-break-after:avoid;break-after:avoid;} p{margin:6px 0;orphans:3;widows:3;}
-      .evidence{margin-top:28px;padding:14px 16px;border:1px solid #ccc;border-radius:8px;font-size:13px;page-break-inside:avoid;break-inside:avoid;}
-      code{font-size:11px;word-break:break-all;}
-      @media print{html,body{margin:0!important;padding:0!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;} .contractAnnexRow,.evidence{page-break-inside:avoid;break-inside:avoid;}}
-    </style></head><body>
-    <h1>${escapeHtml(documento.title)}</h1>
-    <p><em>Versión ${escapeHtml(documento.version)}</em></p>
-    <p>${escapeHtml(documento.intro)}</p>
-    ${documento.sections.map((section, index) => `${index === 0 ? "" : `<h2>${escapeHtml(section.title)}</h2>`}${renderTeacherContractBody(section.body)}`).join("")}
-    ${signature ? `<div class="evidence">
-      <strong>Constancia de aceptación</strong>
-      <p>${escapeHtml(signature.fullName || "")} - documento ${escapeHtml(signature.documentId || "")}</p>
-      <p>${escapeHtml(signature.email || "")}</p>
-      <p>Aceptado y firmado el ${escapeHtml(contractTimestampLabel(signature.acceptedAt || signature.signedAt, signature.acceptedAtClient || signature.signedAtClient))} (hora Colombia) - versión ${escapeHtml(String(signature.version))}</p>
-      ${(signature.acceptedStatements || []).map((item) => `<p>· ${escapeHtml(item.exactText)}</p>`).join("")}
-      ${signature.contentHash ? `<p>Huella SHA-256 del documento firmado:<br><code>${escapeHtml(signature.contentHash)}</code></p>` : ""}
-      <p><em>Copia del documento firmado. Generada el ${escapeHtml(longDateLabel(bogotaParts().date))}.</em></p>
-    </div>` : ""}
-    </body></html>
-  `);
-  win.document.close();
-  win.document.title = `${documento.title} - versión ${documento.version}`;
-  win.focus();
-  win.print();
+  try {
+    if (signature) {
+      if (!signature.snapshot?.sections?.length) throw new Error("No existe copia íntegra del contrato firmado.");
+      documento = { ...signature.snapshot, version: signature.version };
+      if (!signature.contentHash || await computeTeacherContractHash(teacherContractSnapshotText(documento)) !== signature.contentHash) throw new Error("La huella del documento no coincide. No se generó una copia firmada.");
+      if (signature.version === "2026.4") {
+        if (await computeTeacherContractHash(canonicalAcceptancePackage(documento, signature)) !== signature.acceptanceHash) throw new Error("La evidencia de aceptación no coincide con su huella.");
+        const { acceptedAt, offerHash, ...offerContent } = signature.contractorOffer || {};
+        if (!acceptedAt || offerHash !== signature.offerHash || await computeTeacherContractHash(stableContractJson(offerContent)) !== offerHash || canonicalContractDocument(offerContent.snapshot) !== canonicalContractDocument(documento)) throw new Error("La aceptación de Musicala no coincide con la evidencia conservada.");
+      }
+    }
+    win.document.write(contractPrintHtml(documento, signature));
+    win.document.close(); win.focus(); win.print();
+  } catch (error) { win.close(); toast(error.message); }
 }
 
 /* ============================================================================
@@ -9057,6 +9300,52 @@ function startAdminContractLiveSync() {
     refreshAdminContractFromLiveData();
   }, (error) => console.warn("No se pudieron actualizar en vivo los datos del contrato.", error));
   ADMIN_STATE.contract.liveSyncUnsubscribe = () => { stopProfiles(); stopSubmissions(); };
+}
+
+async function openAdminTeacherContractPreview(email) {
+  const key = String(email || "").trim().toLowerCase();
+  if (!key || !isAdminUser() || !APP_STATE.db) return;
+  const overlay = openContractOverlay("Contrato de la docente", '<p class="adminNote" role="status">Consultando el contrato guardado…</p>', "adminContractPreview");
+  const panel = $(".contractCardBody", overlay);
+  try {
+    const [contractSnap, termsSnap] = await Promise.all([
+      getDocFromServer(doc(APP_STATE.db, "app_config", TEACHER_CONTRACT_DOC_ID)),
+      getDocFromServer(doc(APP_STATE.db, TEACHER_CONTRACT_TERMS_COLLECTION, key))
+    ]);
+    if (!contractSnap.exists() || !termsSnap.exists()) throw new Error("No se encontraron el contrato o las condiciones guardadas.");
+    const contract = normalizeTeacherContract(contractSnap.data());
+    const terms = termsSnap.data();
+    const signatureSnap = await getDocFromServer(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(key, contract.version)));
+    const signature = signatureSnap.exists() ? { id: signatureSnap.id, ...signatureSnap.data() } : null;
+    let documentToShow;
+    if (signature) {
+      if (!signature.snapshot?.sections?.length) throw new Error("La firma existe, pero no contiene una copia completa del documento.");
+      documentToShow = { version: signature.version, title: signature.snapshot.title, intro: signature.snapshot.intro, sections: signature.snapshot.sections };
+      if (signature.contentHash && await computeTeacherContractHash(teacherContractSnapshotText(documentToShow)) !== signature.contentHash) {
+        throw new Error("La huella de la copia firmada no coincide.");
+      }
+    } else {
+      documentToShow = buildTeacherContractDocument(contract, terms);
+    }
+    if (!document.body.contains(overlay)) return;
+    const approved = terms.approvedForSignature && String(terms.approvedVersion || "") === String(contract.version);
+    const state = signature ? "Copia firmada" : approved ? "Aprobado para firma · pendiente de firmar" : "Vista previa · aún no aprobado para firma";
+    panel.innerHTML = `
+      <section class="contractPanel">
+        <p class="adminMeta">${escapeHtml(key)} · ${escapeHtml(state)} · versión ${escapeHtml(documentToShow.version)}</p>
+        <h3>${escapeHtml(documentToShow.title)}</h3>
+        <p class="supportIntro">${escapeHtml(documentToShow.intro)}</p>
+        ${documentToShow.pendingCount ? `<p class="adminNote">Este documento contiene ${documentToShow.pendingCount} dato(s) pendientes.</p>` : ""}
+        <p class="adminNote">${signature ? "Esta es la copia conservada con la firma." : "Vista previa con las condiciones y la plantilla consultadas en este momento."}</p>
+        <div class="contractDoc">${renderTeacherContractSections(documentToShow)}</div>
+        <div class="contractActions"><button class="btnGhost" type="button" id="adminContractPreviewPrint">Descargar o imprimir</button>${signature?.version === "2026.4" ? '<button class="btnGhost" type="button" id="adminContractEvidence">Descargar evidencias</button>' : ""}</div>
+      </section>`;
+    $("#adminContractPreviewPrint", panel)?.addEventListener("click", () => printTeacherContract(documentToShow, signature));
+    $("#adminContractEvidence", panel)?.addEventListener("click", () => downloadTeacherContractEvidence(signature));
+  } catch (error) {
+    console.error("No se pudo consultar el contrato de la docente", error);
+    if (document.body.contains(overlay)) panel.innerHTML = `<p class="adminNote" role="alert">No se pudo consultar el contrato. ${escapeHtml(error?.message || "Revisa la conexión e inténtalo de nuevo.")}</p>`;
+  }
 }
 
 function renderAdminContrato(body) {
@@ -9147,6 +9436,7 @@ function renderAdminContrato(body) {
             </div>
             <div class="customBtnActions">
               ${!firmo && (source || isSupportTeacher) ? `<button class="btnGhost" type="button" data-contract-use="${escapeHtml(item.email)}">${source ? (term ? "Actualizar desde vinculación" : "Cargar datos de vinculación") : "Consultar y usar datos"}</button>` : ""}
+              ${term ? `<button class="btnGhost" type="button" data-contract-preview="${escapeHtml(item.email)}">Ver contrato</button>` : ""}
               <button class="btnGhost" type="button" data-contract-terms="${escapeHtml(item.email)}">${term ? "Editar" : "Diligenciar"}</button>
             </div>
           </div>`;
@@ -9235,6 +9525,9 @@ function renderAdminContrato(body) {
       setButtonBusy(button, false);
     }
   });
+  body.querySelectorAll("[data-contract-preview]").forEach((button) => button.addEventListener("click", () => {
+    openAdminTeacherContractPreview(button.dataset.contractPreview);
+  }));
   body.querySelectorAll("[data-contract-terms]").forEach((button) => button.addEventListener("click", () => {
     ADMIN_STATE.contract.termsEmail = button.dataset.contractTerms;
     renderAdminBody();
@@ -9314,7 +9607,7 @@ function renderAdminContratoTerms(body, email) {
 
   body.innerHTML = `
     <p class="adminMeta">Condiciones particulares (Anexo A) de <strong>${escapeHtml(label)}</strong> · ${escapeHtml(email)}. El valor por sesión vive aquí, no en el texto del contrato: cambiarlo después de firmado exige un otrosí.</p>
-    ${["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? '<p class="adminNote">La fecha de inicio debe reflejar la prestación real; la firma quedará registrada el día en que se realice. La ARL puede quedar pendiente para firmar, pero eso no acredita cobertura. Musicala y la contratista deben verificar las obligaciones aplicables antes de continuar la ejecución.</p>' : ""}
+    ${["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) ? '<p class="adminNote">La fecha de inicio debe reflejar la prestación real; la firma quedará registrada el día en que se realice. La ARL puede quedar pendiente para firmar, pero eso no acredita cobertura. Musicala y la contratista deben verificar las obligaciones aplicables antes de continuar la ejecución.</p>' : ""}
     ${aprobado ? '<p class="adminNote">✅ Ya está aprobado para firma en la versión vigente.</p>' : ""}
     <div class="contractTermsForm">
       ${[...grupos.entries()].map(([grupo, fields]) => `
@@ -9476,11 +9769,15 @@ function renderAdminContratoTerms(body, email) {
       const values = savedValues;
       ADMIN_STATE.contract.terms[email] = { ...(ADMIN_STATE.contract.terms[email] || {}), ...persisted, ...values };
 
-      const missing = contractFields.filter((field) => !(["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) && field.name === "arlRiskClass") && !OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) && !String(values[field.name] || "").trim());
+      const missing = contractFields.filter((field) => !(["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) && field.name === "arlRiskClass") && !OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) && !String(values[field.name] || "").trim());
       const documento = buildTeacherContractDocument(contract, values);
-      const formalization = ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)
-        ? validateTeacherContractFormalization({ terms: values, representativeDocument: contract.defaults?.REPRESENTANTE_DOCUMENTO, today: bogotaParts().date, signatureDate: bogotaParts().date, allowPriorStartAndPendingArl: ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) })
+      const formalization = ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version)
+        ? validateTeacherContractFormalization({ terms: values, representativeDocument: contract.defaults?.REPRESENTANTE_DOCUMENTO, today: bogotaParts().date, signatureDate: bogotaParts().date, allowPriorStartAndPendingArl: ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) })
         : { valid: true, errors: [] };
+      if (contract.version === "2026.4") {
+        formalization.errors.push(...validateContractV4(contract, values));
+        formalization.valid = formalization.errors.length === 0;
+      }
       const invalidRates = !values.modalidadTarifas.length || values.modalidadTarifas.some((item) => !item.modalidad || !item.valor || !item.letras);
       const pendingInstitutional = Object.entries(contract.defaults || {})
         .filter(([, value]) => {
@@ -9523,7 +9820,7 @@ function renderAdminContratoTerms(body, email) {
       // Los documentos marcados como obligatorios se verifican aquí: es el
       // punto donde coordinación habilita la firma.
       const expediente = APP_STATE.dossier.cache[email] || { states: {} };
-      const faltantes = signatureBlockers(getDossierRequirements(), expediente.states, dossierToday()).filter((item) => !["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) || item.id !== "arl");
+      const faltantes = signatureBlockers(getDossierRequirements(), expediente.states, dossierToday()).filter((item) => !["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) || item.id !== "arl");
       if (faltantes.length) {
         const detalle = faltantes.map((item) => `• ${item.name} (${(DOSSIER_STATUS_META[item.status] || {}).label || item.status})`).join("\n");
         if (saveFeedback) saveFeedback.textContent = `Faltan ${faltantes.length} documento(s) obligatorio(s) del expediente.`;
@@ -9531,7 +9828,7 @@ function renderAdminContratoTerms(body, email) {
         return;
       }
 
-      const arlNotice = ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? "\n\nLa firma no confirma cobertura ARL. Verifica y actualiza la afiliación, clase de riesgo y cobertura antes de continuar la ejecución cuando sean obligatorias." : "";
+      const arlNotice = ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION, "2026.4"].includes(contract.version) ? "\n\nLa firma no confirma cobertura ARL. Verifica y actualiza la afiliación, clase de riesgo y cobertura antes de continuar la ejecución cuando sean obligatorias." : "";
       if (!confirm(`Al aprobar, ${label} podrá leer y firmar la versión ${contract.version} de su contrato.${arlNotice}\n\n¿Continuar?`)) {
         if (saveFeedback) saveFeedback.textContent = "Condiciones guardadas como borrador. La aprobación quedó pendiente.";
         return;
@@ -9539,7 +9836,9 @@ function renderAdminContratoTerms(body, email) {
       approveButton.textContent = "Aprobando…";
       if (saveFeedback) saveFeedback.textContent = "Aprobando y verificando la versión para firma…";
       const termsRef = doc(APP_STATE.db, TEACHER_CONTRACT_TERMS_COLLECTION, email);
-      await setDoc(termsRef, {
+      if (contract.version === "2026.4") {
+        await approveTeacherContractV4(email, contract, values, documento);
+      } else await setDoc(termsRef, {
         approvalStatus: "approved",
         approvedForSignature: true,
         approvedVersion: contract.version,
@@ -9569,8 +9868,8 @@ function renderAdminContratoTerms(body, email) {
 
 function renderAdminContratoEditor(body, contract) {
   body.innerHTML = `
-    <p class="adminMeta">Usa “## ” al inicio de una línea para crear un título, y {{VARIABLE}} para los datos que se llenan solos. Los contratos firmados permanecen en su copia y versión originales. Preparar la versión 2026.2 solo carga un borrador en este editor; no lo guarda ni lo activa hasta que coordinación lo revise y guarde expresamente.</p>
-    <div class="adminSubActions"><span></span><div><button class="btnGhost" id="contractPrepare20262" type="button">Preparar borrador 2026.2</button><button class="btnGhost" id="contractPrepare20263" type="button">Preparar borrador 2026.3</button></div></div>
+    <p class="adminMeta">Usa “## ” al inicio de una línea para crear un título, y {{VARIABLE}} para los datos que se llenan solos. Los contratos firmados permanecen en su copia y versión originales. Preparar una nueva versión solo carga un borrador en este editor; no lo guarda ni lo activa hasta que coordinación lo revise y guarde expresamente.</p>
+    <div class="adminSubActions contractTermsActions"><span></span><div><button class="btnGhost" id="contractPrepare20262" type="button">Preparar borrador 2026.2</button><button class="btnGhost" id="contractPrepare20263" type="button">Preparar borrador 2026.3</button><button class="btnGhost" id="contractPrepare20264" type="button">Preparar borrador 2026.4</button></div></div>
     <div class="supportFields">
       <label>Título<input type="text" id="contractTitle" maxlength="160" value="${escapeHtml(contract.title)}" /></label>
       <label>Versión<input type="text" id="contractVersion" maxlength="20" value="${escapeHtml(contract.version)}" /></label>
@@ -9604,6 +9903,13 @@ function renderAdminContratoEditor(body, contract) {
         annexes: JSON.parse($("#contractAnnexes", body).value)
       };
       const draft = prepare(source);
+      if (version === "2026.4") {
+        const defaults = { ...draft.defaults };
+        body.querySelectorAll("[data-contract-default]").forEach(input => { defaults[input.dataset.contractDefault] = input.value.trim(); });
+        renderAdminContratoEditor(body, { ...draft, defaults });
+        toast("Borrador 2026.4: revisa NIT, representación y decisiones de cancelación. No se ha activado.");
+        return;
+      }
       $("#contractVersion", body).value = draft.version;
       $("#contractTitle", body).value = draft.title;
       $("#contractIntro", body).value = draft.intro;
@@ -9617,6 +9923,7 @@ function renderAdminContratoEditor(body, contract) {
   };
   $("#contractPrepare20262", body)?.addEventListener("click", () => prepareDraft(prepareTeacherContract2026_2, "2026.2"));
   $("#contractPrepare20263", body)?.addEventListener("click", () => prepareDraft(prepareTeacherContract2026_3, "2026.3"));
+  $("#contractPrepare20264", body)?.addEventListener("click", () => prepareDraft(prepareTeacherContract2026_4, "2026.4"));
 
   $("#contractEditCancel", body)?.addEventListener("click", () => {
     ADMIN_STATE.contract.editingText = false;
@@ -10825,6 +11132,8 @@ async function fetchBibliotecaAreasConfig() {
 }
 
 const BIBLIO_STATE = {
+  nivel: "",
+  categoria: "",
   search: "",
   tipo: "",
   shown: 60,
@@ -10977,6 +11286,11 @@ function renderBiblioteca(body, visibles, access) {
         <option value="">Tipo: todos</option>
         ${tipos.map((t) => `<option value="${escapeHtml(t)}" ${BIBLIO_STATE.tipo === t ? "selected" : ""}>${escapeHtml(t)}</option>`).join("")}
       </select>
+        <select id="biblio-nivel" class="biblioSelect" aria-label="Dificultad"><option value="">Dificultad: todos</option>${[...new Set(visibles.map(r => r.nivel).filter(Boolean))].sort().map(v => `<option value="${escapeHtml(v)}" ${BIBLIO_STATE.nivel === v ? "selected" : ""}>${escapeHtml(biblioCatalogLabel(v))}</option>`).join("")}</select>
+        <select id="biblio-categoria" class="biblioSelect" aria-label="Categoría"><option value="">Categoría: todos</option>${[...new Set(visibles.map(r => r.categoria).filter(Boolean))].sort().map(v => `<option value="${escapeHtml(v)}" ${BIBLIO_STATE.categoria === v ? "selected" : ""}>${escapeHtml(biblioCatalogLabel(v))}</option>`).join("")}</select>
+        <select id="biblio-objetivo" class="biblioSelect" aria-label="Objetivo"><option value="">Objetivo: todos</option>${[...new Set(visibles.flatMap(r => r.objetivos || []))].sort().map(v => `<option value="${escapeHtml(v)}" ${BIBLIO_STATE.objetivo === v ? "selected" : ""}>${escapeHtml(biblioCatalogLabel(v))}</option>`).join("")}</select>
+        <select id="biblio-formato" class="biblioSelect" aria-label="Formato"><option value="">Formato: todos</option>${[...new Set(visibles.flatMap(r => r.formatos || []))].sort().map(v => `<option value="${escapeHtml(v)}" ${BIBLIO_STATE.formato === v ? "selected" : ""}>${escapeHtml(biblioCatalogLabel(v))}</option>`).join("")}</select>
+        <button type="button" class="btnGhost" id="biblio-global">Buscar en toda mi biblioteca</button>
     </div>
     <nav class="biblioCrumbs" id="biblioCrumbs"></nav>
     <p class="biblioMeta">${accessLabel}</p>
@@ -11042,9 +11356,7 @@ function renderBiblioteca(body, visibles, access) {
   };
 
   const paintRecursos = (lista, grid, moreWrap) => {
-    const filtered = BIBLIO_STATE.tipo
-      ? lista.filter((r) => String(r.tipo || "").trim() === BIBLIO_STATE.tipo)
-      : lista;
+    const filtered = lista.filter(r => (!BIBLIO_STATE.tipo || String(r.tipo || r.type || "").trim() === BIBLIO_STATE.tipo) && (!BIBLIO_STATE.nivel || r.nivel === BIBLIO_STATE.nivel) && (!BIBLIO_STATE.categoria || r.categoria === BIBLIO_STATE.categoria) && (!BIBLIO_STATE.objetivo || (r.objetivos || []).includes(BIBLIO_STATE.objetivo)) && (!BIBLIO_STATE.formato || (r.formatos || []).includes(BIBLIO_STATE.formato)));
     if (!filtered.length) {
       grid.innerHTML = `<div class="biblioEmpty"><h2>Sin resultados</h2><p>Prueba con otra búsqueda o quita los filtros.</p></div>`;
       if (moreWrap) moreWrap.hidden = true;
@@ -11072,7 +11384,7 @@ function renderBiblioteca(body, visibles, access) {
     }
 
     const term = normalizeText(BIBLIO_STATE.search);
-    if (term) {
+    if (term || BIBLIO_STATE.nivel || BIBLIO_STATE.categoria || BIBLIO_STATE.tipo || BIBLIO_STATE.objetivo || BIBLIO_STATE.formato) {
       // Búsqueda acotada a la carpeta actual: si estás dentro de un arte/área/tema,
       // solo busca ahí. En "Inicio" busca en toda la biblioteca visible.
       let source = visibles;
@@ -11090,7 +11402,7 @@ function renderBiblioteca(body, visibles, access) {
       }
       const minimumScore = bibliotecaMinimumSearchScore(term);
       const matches = source
-        .map((r) => ({ recurso: r, score: bibliotecaSearchScore(r, term) }))
+        .map((r) => ({ recurso: r, score: (term ? bibliotecaSearchScore(r, term) : 1) }))
         .filter((item) => item.score >= minimumScore)
         .sort((a, b) => b.score - a.score || String(a.recurso.titulo || "").localeCompare(String(b.recurso.titulo || ""), "es"))
         .map((item) => item.recurso);
@@ -11156,6 +11468,11 @@ function renderBiblioteca(body, visibles, access) {
     BIBLIO_STATE.shown = 60;
     paint();
   });
+  $("#biblio-objetivo", body)?.addEventListener("change", e => { BIBLIO_STATE.objetivo = e.target.value; BIBLIO_STATE.shown = 60; paint(); });
+  $("#biblio-formato", body)?.addEventListener("change", e => { BIBLIO_STATE.formato = e.target.value; BIBLIO_STATE.shown = 60; paint(); });
+  $("#biblio-global", body)?.addEventListener("click", () => { BIBLIO_STATE.navArte = null; BIBLIO_STATE.navArea = null; BIBLIO_STATE.navTema = null; BIBLIO_STATE.shown = 60; paint(); });
+  $("#biblio-nivel", body)?.addEventListener("change", e => { BIBLIO_STATE.nivel = e.target.value; BIBLIO_STATE.shown = 60; paint(); });
+  $("#biblio-categoria", body)?.addEventListener("change", e => { BIBLIO_STATE.categoria = e.target.value; BIBLIO_STATE.shown = 60; paint(); });
   $("#biblioTipo", body)?.addEventListener("change", (e) => {
     BIBLIO_STATE.tipo = e.target.value;
     BIBLIO_STATE.shown = 60;
@@ -11211,6 +11528,7 @@ function renderRecursoCard(recurso) {
       <div class="biblioCardTop">
         <span class="biblioArea">${biblioAreaEmoji(recurso.area)} ${escapeHtml(recurso.area || "general")}</span>
         ${recurso.tipo ? `<span class="biblioTipo">${escapeHtml(recurso.tipo)}</span>` : ""}
+        ${recurso.nivel ? `<span class="biblioTipo">${escapeHtml(biblioCatalogLabel(recurso.nivel))}</span>` : ""}
       </div>
       <h3 class="biblioTitle">${escapeHtml(recurso.titulo || "Sin título")}</h3>
       ${recurso.tema ? `<p class="biblioTema">📂 ${escapeHtml(recurso.tema)}</p>` : ""}
