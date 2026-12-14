@@ -15,3 +15,7 @@ Thumbs.db
 
 # Metadatos generados por Firebase Hosting al desplegar
 .firebase/
+
+# Perfiles de navegador y exportaciones locales (pueden tener datos personales)
+tmp/
+output/

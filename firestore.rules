@@ -20,7 +20,7 @@ service cloud.firestore {
     // Se puede inhabilitar a un docente base con un doc en hubUsers
     // que tenga enabled == false.
     function baseHubEmail() {
-      return request.auth.token.email in [
+      return request.auth.token.email.lower() in [
         'alekcaballeromusic@gmail.com',
         'catalina.medina.leal@gmail.com',
         'emilybg0102@gmail.com',
@@ -35,7 +35,7 @@ service cloud.firestore {
     }
 
     function hubUserPath() {
-      return /databases/$(database)/documents/hubUsers/$(request.auth.token.email);
+      return /databases/$(database)/documents/hubUsers/$(request.auth.token.email.lower());
     }
 
     // Acceso temporal:
@@ -248,9 +248,12 @@ service cloud.firestore {
     // Propuestas separadas de las tareas oficiales: la docente solo puede
     // enviar y consultar las suyas; Coordinación decide y conserva el historial.
     match /academicTaskSuggestions/{docId} {
-      allow read: if isAdminReader() || academicReadOwn();
+      allow read: if isAdminReader() || (
+        isTeacherHubUser()
+        && resource.data.teacherEmail == request.auth.token.email.lower()
+      );
       allow create: if isTeacherHubUser()
-        && request.resource.data.teacherEmail == request.auth.token.email
+        && request.resource.data.teacherEmail == request.auth.token.email.lower()
         && request.resource.data.keys().hasOnly([
           'id', 'title', 'description', 'category', 'period',
           'teacherEmail', 'teacherName', 'person', 'status', 'createdAt'
@@ -690,6 +693,13 @@ service cloud.firestore {
        CIERRE GENERAL
        Todo lo que no esté declarado arriba queda bloqueado.
     ==================================================================== */
+
+    match /teacherAvailability/{blockId} {
+      allow read: if isAdminReader() || (isTeacherHubUser()
+        && resource.data.teacherEmail == request.auth.token.email);
+      // Wix confirmation and ownership must only be written by the server.
+      allow write: if false;
+    }
 
     match /{document=**} {
       allow read, write: if false;

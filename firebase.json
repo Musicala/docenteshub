@@ -8,7 +8,12 @@
       "**/*.rules",
       "**/*.md",
       "**/*.log",
-      "apps-script/**"
+      "apps-script/**",
+      "tmp/**",
+      "output/**",
+      "scripts/**",
+      "tests/**",
+      "*.cmd"
     ]
   },
   "firestore": {

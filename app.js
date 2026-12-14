@@ -1,4 +1,4 @@
-import { prepareTeacherContract2026_2, validateTeacherContractFormalization } from "./modules/teacher-contract-2026-2.js";
+import { prepareTeacherContract2026_2, prepareTeacherContract2026_3, validateTeacherContractFormalization } from "./modules/teacher-contract-2026-2.js?v=2026-11-12.1";
 import {
   DOSSIER_CATEGORIES, DOSSIER_STATUS_META, DOSSIER_SUMMARY_META,
   mergeRequirements, effectiveStatus, dossierSummary,
@@ -18,7 +18,7 @@ import {
    - Bitácoras de clase
 */
 
-const BUILD = "2026-10-24.3";
+const BUILD = "2026-11-12.2";
 const PENDING_CLASS_LOGS_URL = "https://bitacoras-pendientes-musicala.web.app/";
 const PENDING_CLASS_LOGS_COLLECTION = "expected_class_logs";
 
@@ -49,7 +49,9 @@ const WIX_BOOKINGS_URL = "https://wixbookingsmusicala.web.app/";
 // Versión única de las condiciones para Docentes de apoyo. El texto vive una
 // sola vez en este archivo; cada aceptación conserva esta versión y un resumen
 // verificable del contenido, sin reutilizar contratos particulares.
-const SUPPORT_CONTRACT_VERSION = "2.0";
+const SUPPORT_CONTRACT_VERSION = "2.1";
+const TEACHER_NOTICE_CONTRACT_VERSION = "2026.3.1";
+const TEACHER_NOTICE_CLAUSE = "Avisos operativos y recordatorios automáticos. EL CONTRATISTA autoriza a Musicala a usar sus datos de contacto registrados para enviarle, incluso de forma automatizada, confirmaciones, recordatorios de clases y actividades acordadas, avisos de cambios, cancelaciones, reprogramaciones o reemplazos, y comunicaciones sobre asistencia, bitácoras y demás gestiones ligadas al servicio. Los avisos pueden llegar por Docentes HUB, al correo registrado o por mensajería institucional al número registrado, incluido WhatsApp cuando se use ese canal. La autorización se limita a la coordinación del servicio y excluye mensajes publicitarios. EL CONTRATISTA puede actualizar sus datos o solicitar la revocatoria por los canales oficiales, en los casos en que proceda. Recibir un aviso no implica aceptar una nueva actividad ni estar disponible de forma permanente.";
 const SUPPORT_PROFILE_FIELDS = ["fullName", "documentType", "documentNumber", "documentIssueCity", "phone", "address", "residenceCity", "artisticArea", "bankAccountType", "bankName", "bankAccount"];
 
 /* ============================================================================
@@ -106,7 +108,7 @@ const TEACHER_CONTRACT_2026_2_TERM_FIELDS = [
   { name: "accountHolderDocument", label: "Documento del titular de la cuenta", group: "Economía" }
 ];
 function teacherContractFieldsFor(contract) {
-  return String(contract?.version || "") === "2026.2"
+  return ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(String(contract?.version || ""))
     ? [...TEACHER_CONTRACT_TERM_FIELDS.filter((field) => field.name !== "franjas").map((field) => field.name === "cuenta" ? { ...field, label: "Número de cuenta de EL CONTRATISTA" } : field), ...TEACHER_CONTRACT_2026_2_TERM_FIELDS]
     : TEACHER_CONTRACT_TERM_FIELDS;
 }
@@ -259,6 +261,7 @@ const TEACHER_CONTRACT_DEFAULT = {
     "11.6. Canales oficiales. Las comunicaciones se surten por el aplicativo institucional y el correo {{CANAL_OFICIAL}}. Las ventanas de respuesta razonable son {{VENTANA_RESPUESTA}}. No se exige disponibilidad permanente ni respuesta fuera de esas ventanas, salvo emergencias que afecten la seguridad de un estudiante.",
     "11.7. La comunicación con estudiantes y familias se realiza por los canales oficiales. Queda prohibido el contacto privado con estudiantes menores de edad por cuentas o números personales, así como recibir o entregar dinero a estudiantes o familias.",
     "11.8. EL CONTRATANTE trata los datos personales de EL CONTRATISTA conforme a su política, para la ejecución, el pago, el cumplimiento de obligaciones legales y la conservación de la evidencia contractual.",
+    `11.9. ${TEACHER_NOTICE_CLAUSE}`,
     "",
     "## 12. Propiedad intelectual, herramientas, accesos y bienes",
     "12.1. Cada parte conserva la titularidad de lo que le pertenecía antes del contrato. EL CONTRATISTA no adquiere derecho alguno sobre marcas, contenidos, metodologías o plataformas de EL CONTRATANTE, y no puede usarlos por fuera del objeto.",
@@ -2527,7 +2530,7 @@ function renderOpenTeacherShiftNotice(openRecord = {}) {
   });
 }
 
-async function fetchTodayTeacherShiftRecords() {
+async function fetchTodayTeacherShiftRecords({ server = false } = {}) {
   if (!APP_STATE.db || !APP_STATE.activeUser) return [];
 
   const { date } = bogotaParts();
@@ -2535,9 +2538,9 @@ async function fetchTodayTeacherShiftRecords() {
     collection(APP_STATE.db, "teacherClassStartRecords"),
     where("email", "==", emailKey(APP_STATE.activeUser)),
     where("date", "==", date),
-    limit(30)
+    ...(server ? [] : [limit(30)])
   );
-  const snapshot = await getDocs(q);
+  const snapshot = await (server ? getDocsFromServer(q) : getDocs(q));
   return snapshot.docs
     .map((doc) => doc.data() || {})
     .sort((a, b) => Number(b.createdAtClient || 0) - Number(a.createdAtClient || 0));
@@ -2744,12 +2747,21 @@ async function saveTeacherShiftRecordTransaction(user, payload) {
   const sessionRef = doc(APP_STATE.db, "teacherOpenShiftSessions", getTeacherShiftSessionId(user));
   const recordRef = doc(collection(APP_STATE.db, "teacherClassStartRecords"));
 
+  // Una salida confirmada puede existir aunque haya quedado abierto el resumen.
+  // Solo reconciliar con registros persistidos de la misma cuenta y jornada.
+  const ultima = payload.action === "inicio_clase"
+    ? (await fetchTodayTeacherShiftRecords({ server: true })).find(r => !r.voided && r.uid === payload.uid && r.date === payload.date)
+    : null;
   await runTransaction(APP_STATE.db, async (transaction) => {
     const sessionSnap = await transaction.get(sessionRef);
     const session = sessionSnap.exists() ? sessionSnap.data() || {} : {};
     const sessionIsOpen = !!session.open && session.email === payload.email;
 
-    if (payload.action === "inicio_clase" && sessionIsOpen) {
+    const apertura = Number(session.openedAtClient || session.openRecord?.createdAtClient);
+    const salida = Number(ultima?.createdAtClient);
+    const yaCerrada = ultima?.action === "fin_jornada" && apertura > 0 && salida > apertura
+      && salida <= payload.createdAtClient;
+    if (payload.action === "inicio_clase" && sessionIsOpen && !yaCerrada) {
       const openError = new Error("OPEN_TEACHER_SHIFT");
       openError.openRecord = session.openRecord || session.lastRecord || session;
       throw openError;
@@ -3331,7 +3343,7 @@ async function loadAdminData() {
   const requestedTab = ADMIN_STATE.tab;
 
   try {
-    if (!Object.keys(ADMIN_STATE.hubUsers || {}).length) {
+    if (requestedTab !== "docentes" && requestedTab !== "contrato" && !Object.keys(ADMIN_STATE.hubUsers || {}).length) {
       ADMIN_STATE.hubUsers = await fetchHubUsers();
       refreshAdminTeacherFilterOptions();
     }
@@ -3473,8 +3485,10 @@ function overrideId(email, date) {
 
 /* ---- Estadísticas del módulo Bitácora Académica ---- */
 async function fetchAdminAcademic() {
+  const email = ADMIN_STATE.filters.email;
   const read = async (name) => {
-    const snap = await getDocs(collection(APP_STATE.db, name));
+    const base = collection(APP_STATE.db, name);
+    const snap = await getDocs(email ? query(base, where("teacherEmail", "==", email)) : base);
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
   };
   const [objectives, budgets, hourLogs] = await Promise.all([
@@ -5133,21 +5147,28 @@ async function fetchHubUsers() {
   return map;
 }
 
+let teacherDirectorySyncFingerprint = "";
 async function syncTeacherDirectory(managed = {}) {
   if (!isAdminUser(APP_STATE.activeUser)) return;
   const emails = new Set([...Object.keys(HUB.USERS || {}), ...Object.keys(managed || {})]);
-  await Promise.all(Array.from(emails).map(async (email) => {
+  const entries = Array.from(emails).sort().map((email) => {
     const base = HUB.USERS?.[email] || {};
     const data = managed?.[email] || {};
     const enabled = ADMIN_EMAILS.includes(email)
       || (data.enabled !== false && !isAccessExpired(data.accessExpiresAt));
+    return { email, name: data.label || data.name || base.label || email, enabled };
+  });
+  const fingerprint = JSON.stringify(entries);
+  if (fingerprint === teacherDirectorySyncFingerprint) return;
+  await Promise.all(entries.map(async ({ email, name, enabled }) => {
     await setDoc(doc(APP_STATE.db, "teacherDirectory", email), {
       email,
-      name: data.label || data.name || base.label || email,
+      name,
       enabled,
       updatedAt: serverTimestamp()
     }, { merge: true });
   }));
+  teacherDirectorySyncFingerprint = fingerprint;
 }
 
 // Acceso temporal: convierte una opción de duración en una fecha de corte (epoch ms).
@@ -5472,6 +5493,12 @@ function openDocenteEditor(email) {
           <select id="docEmploymentType"><option value="staff" ${employmentType === "staff" ? "selected" : ""}>Docente de planta</option><option value="support_contractor" ${employmentType === "support_contractor" ? "selected" : ""}>Docente de apoyo</option></select>
         </div>
       </div>
+      <div class="docContracts">
+        <span class="docEditField">Contratos (con fechas)</span>
+        <p class="adminNote" style="margin:2px 0 6px">El CRM toma de aquí el contrato vigente de cada día: con <b>laboral</b> se agenda en su jornada fija; con <b>prestación</b> se le pregunta antes de cada clase. Cuando cambie el contrato, cierra el anterior con su fecha final y agrega el nuevo. Deja «hasta» vacío si no tiene fecha de fin. No uses «No viene» para marcar el fin de un contrato.</p>
+        <div id="docContractRows"></div>
+        <button class="btnGhost" id="docContractAdd" type="button">+ Agregar contrato</button>
+      </div>
       ${inBase
         ? `<p class="adminNote" style="margin-top:8px">Esta docente viene de la base de código: su correo no se puede cambiar desde el panel.</p>`
         : `<p class="adminNote" style="margin-top:8px">Si cambias el correo, se migran sus áreas, botones y vigencia de acceso al correo nuevo, y el anterior deja de tener acceso.</p>`}
@@ -5489,7 +5516,42 @@ function openDocenteEditor(email) {
   dialog.addEventListener("click", (event) => { if (event.target === dialog) close(); });
   $("#docEditCancel", dialog)?.addEventListener("click", close);
 
+  // Contratos con fechas: los lee el CRM (sincronización cada hora).
+  const contractRows = $("#docContractRows", dialog);
+  const addContractRow = (v = {}) => {
+    const row = document.createElement("div");
+    row.className = "docContractRow";
+    row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px";
+    row.innerHTML = `
+      <select data-c="tipo" aria-label="Tipo de contrato"><option value="laboral" ${v.tipo === "laboral" ? "selected" : ""}>Laboral</option><option value="prestacion" ${v.tipo === "prestacion" ? "selected" : ""}>Prestación de servicios</option></select>
+      <label>desde <input type="date" data-c="desde" value="${escapeHtml(v.desde || "")}" /></label>
+      <label>hasta <input type="date" data-c="hasta" value="${escapeHtml(v.hasta || "")}" /></label>
+      <input type="text" data-c="nota" placeholder="Nota (opcional)" maxlength="200" value="${escapeHtml(v.nota || "")}" style="flex:1;min-width:120px" />
+      <button class="btnGhost" type="button" data-c="quitar" title="Quitar este contrato">✕</button>`;
+    $("[data-c=quitar]", row).addEventListener("click", () => row.remove());
+    contractRows.appendChild(row);
+  };
+  (Array.isArray(md.vinculaciones) ? md.vinculaciones : []).forEach(addContractRow);
+  $("#docContractAdd", dialog)?.addEventListener("click", () => addContractRow({ tipo: "prestacion" }));
+  const readContracts = () => {
+    const list = $$(".docContractRow", contractRows).map((row) => ({
+      tipo: $("[data-c=tipo]", row).value === "laboral" ? "laboral" : "prestacion",
+      desde: $("[data-c=desde]", row).value,
+      hasta: $("[data-c=hasta]", row).value,
+      nota: $("[data-c=nota]", row).value.trim().slice(0, 200)
+    })).sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
+    if (list.some((c) => !c.desde)) return { error: "Cada contrato necesita fecha «desde»." };
+    if (list.some((c) => c.hasta && c.hasta < c.desde)) return { error: "Un contrato termina antes de empezar." };
+    for (let i = 1; i < list.length; i++) {
+      const prev = list[i - 1];
+      if (!prev.hasta || prev.hasta >= list[i].desde) return { error: `Los contratos se cruzan: cierra el anterior antes del ${list[i].desde}.` };
+    }
+    return { list };
+  };
+
   $("#docEditSave", dialog)?.addEventListener("click", async () => {
+    const contracts = readContracts();
+    if (contracts.error) { toast(contracts.error); return; }
     const newName = $("#docEditName", dialog).value.trim();
     const newEmail = inBase ? email : $("#docEditEmail", dialog).value.trim().toLowerCase();
     if (!isValidEmail(newEmail)) { toast("Correo inválido 🙃"); return; }
@@ -5502,7 +5564,8 @@ function openDocenteEditor(email) {
       label: newName || newEmail,
       role: md.role || "docente",
       enabled: md.enabled !== false,
-      employmentType: $("#docEmploymentType", dialog)?.value || "staff"
+      employmentType: $("#docEmploymentType", dialog)?.value || "staff",
+      vinculaciones: contracts.list
     };
     if (typeof md.accessExpiresAt === "number" && md.accessExpiresAt > 0) payload.accessExpiresAt = md.accessExpiresAt;
     if (Array.isArray(md.areas)) payload.areas = md.areas;
@@ -7757,6 +7820,7 @@ const SUPPORT_TERMS = [
   ["Prestación del servicio", "Actúas de manera autónoma e independiente. Puedes recibir clases, talleres, reemplazos y actividades previamente acordadas; su asignación depende de la necesidad de Musicala y de tu disponibilidad. No se garantiza un mínimo de horas, clases ni estudiantes."],
   ["Compromisos académicos", "Prepara y realiza las actividades aceptadas, registra asistencia y evidencias requeridas, entrega bitácoras o informes y aplica los principios pedagógicos y estándares de calidad de Musicala."],
   ["Programación y comunicación", "Informa tu disponibilidad, revisa la programación asignada y gestiona los cambios por los canales institucionales. No modifiques directamente horarios con estudiantes o acudientes e informa a tiempo cualquier impedimento."],
+  ["Avisos operativos y recordatorios automáticos", "Autorizas recibir avisos de coordinación sobre tus clases y actividades en los canales registrados. Consulta las finalidades y los canales en la cláusula 11.9 del contrato marco."],
   ["Protección y buen trato", "Mantén una conducta respetuosa, protege la integridad física y emocional de estudiantes y cumple los protocolos de niños, niñas y adolescentes. Informa de inmediato situaciones de riesgo."],
   ["Confidencialidad y datos personales", "Protege la información de estudiantes, familias y Musicala. No copies, divulgues ni uses datos para fines personales, ni contactes familias para ofrecer servicios externos con información obtenida por la institución."],
   ["Pagos y seguridad social", "Los honorarios y condiciones de pago se informan según cada actividad asignada. Cuando corresponda, presentarás cuenta de cobro o factura y los documentos requeridos; conservas las obligaciones tributarias y de seguridad social que legalmente te correspondan."],
@@ -7893,7 +7957,7 @@ function renderSupportContract(profile, acceptance) {
     ${locked ? "" : `
       <section><h3>Resumen de temas principales</h3>${SUPPORT_TERMS.map(([title, text]) => `<details><summary>${escapeHtml(title)}</summary><p>${escapeHtml(text)}</p></details>`).join("")}</section>
       <section><h3>Tus datos para la firma</h3><p class="adminNote">Ahora confirma los datos que identificarán tu aceptación. El correo será el de tu sesión: <strong>${escapeHtml(emailKey(APP_STATE.activeUser))}</strong>.</p><div class="supportFields">${dataForm}</div><div class="contractActions"><button class="btnGhost" type="button" id="supportSaveProfile">Guardar datos</button><p class="adminNote" id="supportSaveFeedback" role="status" aria-live="polite">Revisa los datos y guárdalos antes de continuar.</p></div></section>
-      <section class="supportAcceptance"><h3>Aceptación electrónica de las condiciones de vinculación</h3><label class="adminCheck"><input type="checkbox" id="supportAcceptTerms" disabled><span>Declaro que leí, comprendí y acepto las condiciones, el resumen de normas, los compromisos académicos, la confidencialidad y los lineamientos presentados.</span></label><label class="adminCheck"><input type="checkbox" id="supportConfirmData"><span>Confirmo que los datos registrados son correctos y corresponden a mi identidad.</span></label><button class="btnGoogle" id="supportAcceptBtn" type="button" disabled>Aceptar condiciones</button></section>`}
+      <section class="supportAcceptance"><h3>Aceptación electrónica de las condiciones de vinculación</h3><label class="adminCheck"><input type="checkbox" id="supportAcceptTerms" disabled><span>Declaro que leí, comprendí y acepto las condiciones, el resumen de normas, los compromisos académicos, la confidencialidad, los avisos operativos y recordatorios automáticos de la cláusula 11.9 y los demás lineamientos presentados.</span></label><label class="adminCheck"><input type="checkbox" id="supportConfirmData"><span>Confirmo que los datos registrados son correctos y corresponden a mi identidad.</span></label><button class="btnGoogle" id="supportAcceptBtn" type="button" disabled>Aceptar condiciones</button></section>`}
   `);
   $("#supportOpenIndividualContract", modal)?.addEventListener("click", () => { modal.remove(); openTeacherContract(); });
   if (locked) return;
@@ -8042,7 +8106,18 @@ function startSessionContractAccessSync() {
   const email = emailKey(user);
   if (!APP_STATE.db || !email) return;
   let stopped = false;
+  let expiryTimer = null;
   const current = () => !stopped && APP_STATE.activeUser === user;
+  const scheduleExpiry = (managed) => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    const expiry = managed?.accessExpiresAt;
+    if (isAdminUser(user) || !(typeof expiry === "number" && expiry > 0)) return;
+    expiryTimer = setTimeout(() => {
+      if (!current()) return;
+      if (isAccessExpired(expiry)) handleUnauthorizedUser(getAuth(), "expired");
+      else scheduleExpiry(managed);
+    }, Math.min(Math.max(expiry - Date.now() + 1, 1), 2147483647));
+  };
   const stopProfile = onSnapshot(doc(APP_STATE.db, "hubUsers", email), { includeMetadataChanges: true }, (snap) => {
     if (!current() || snap.metadata.fromCache) return;
     const managed = snap.exists() ? snap.data() : null;
@@ -8052,6 +8127,7 @@ function startSessionContractAccessSync() {
     }
     const changed = APP_STATE.accessSync.profileError || JSON.stringify(APP_STATE.hubUserDoc) !== JSON.stringify(managed);
     APP_STATE.hubUserDoc = managed;
+    scheduleExpiry(managed);
     APP_STATE.accessSync.profileError = false;
     if (changed) repaintSessionContractAccess();
   }, (error) => {
@@ -8077,7 +8153,7 @@ function startSessionContractAccessSync() {
     APP_STATE.contract.accessError = true;
     repaintSessionContractAccess();
   });
-  APP_STATE.accessSync.unsubscribe = () => { stopped = true; stopProfile(); stopContract(); };
+  APP_STATE.accessSync.unsubscribe = () => { stopped = true; if (expiryTimer) clearTimeout(expiryTimer); stopProfile(); stopContract(); };
 }
 
 async function refreshSessionContractAccess() {
@@ -8197,7 +8273,7 @@ function buildTeacherContractVariables(contract, terms) {
   teacherContractFieldsFor(contract).forEach((field) => {
     const raw = String(terms?.[field.name] ?? "").trim();
     let value = raw;
-    if (!value) value = OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) ? "No aplica" : TEACHER_CONTRACT_PENDING_LABEL;
+    if (!value) value = ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(String(contract?.version)) && field.name.startsWith("arl") ? "Pendiente de confirmación" : OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) ? "No aplica" : TEACHER_CONTRACT_PENDING_LABEL;
     else if (field.type === "date") value = longDateLabel(value);
     values[teacherContractVariableName(field.name)] = value;
   });
@@ -8314,13 +8390,20 @@ async function loadMyTeacherContractSignature(force = false) {
   return APP_STATE.contract.signature;
 }
 
+async function readPreviousTeacherContractSignature(email, version) {
+  try {
+    const snap = await getDoc(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(email, version)));
+    return snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  } catch (error) {
+    if (error?.code === "permission-denied") return null;
+    throw error;
+  }
+}
+
 async function loadMyTeacherContractHistory() {
   const email = emailKey(APP_STATE.activeUser);
-  const versions = ["2026.1"];
-  const snapshots = await Promise.all(versions.map((version) =>
-    getDoc(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(email, version)))
-      .then((snap) => snap.exists() ? { id: snap.id, ...snap.data() } : null)
-  ));
+  const versions = ["2026.1", "2026.2", "2026.3"].filter((version) => version !== String(getTeacherContract().version));
+  const snapshots = await Promise.all(versions.map((version) => readPreviousTeacherContractSignature(email, version)));
   APP_STATE.contract.history = snapshots.filter(Boolean);
   return APP_STATE.contract.history;
 }
@@ -8463,7 +8546,7 @@ async function openTeacherContract() {
     await loadMyTeacherContractSignature(true);
     await loadDossierRequirements();
     await loadDossierFor(emailKey(APP_STATE.activeUser), { force: true });
-    if (String(getTeacherContract().version) === "2026.2") await loadMyTeacherContractHistory();
+    if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(String(getTeacherContract().version))) await loadMyTeacherContractHistory();
   } catch (error) {
     console.error("No se pudo abrir el contrato", error);
   }
@@ -8715,6 +8798,8 @@ function teacherContractStatements(documento) {
     { id: "TRUTHFUL_INFO", field: "ackTruth", text: "Declaro que la información suministrada es veraz y se encuentra actualizada." },
     { id: "E_SIGNATURE_AGREEMENT_ACCEPTED", field: "ackSignature", text: "Acepto utilizar el mecanismo de firma electrónica definido por Musicala y mantener bajo mi control sus credenciales." },
     { id: "FULL_CONTRACT_ACCEPTED", field: "ackContract", text: "He tenido acceso al contrato completo, sus condiciones particulares y anexos, y acepto obligarme conforme a su contenido." },
+    ...(documento.version === TEACHER_NOTICE_CONTRACT_VERSION ? [{ id: "OPERATIONAL_NOTICES", field: "ackOperationalNotices", text: "Autorizo recibir los avisos operativos y recordatorios automáticos de Musicala sobre mis clases y actividades, en los canales y para las finalidades de la cláusula 11.9." }] : []),
+    ...(["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(documento.version) ? [{ id: "PRIOR_START_AND_ARL", field: "ackPriorStartArl", text: "Revisé la fecha de inicio y las condiciones documentadas. Entiendo que la firma se registra hoy y que los datos de ARL pendientes no acreditan afiliación ni cobertura." }] : []),
     ...documento.sections
       .filter((section) => section.declaration)
       .map((section) => ({ id: `ANNEX_${section.id}_ACKNOWLEDGED`, field: `ackAnnex${section.id}`, text: section.declaration }))
@@ -8763,12 +8848,13 @@ function wireTeacherContractSignForm(overlay, documento) {
       toast("Escribe tu nombre completo y tu número de documento.");
       return;
     }
-    if (contract.version === "2026.2") {
+    if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)) {
       const formalization = validateTeacherContractFormalization({
         terms,
         representativeDocument: contract.defaults?.REPRESENTANTE_DOCUMENTO,
         today: bogotaParts().date,
-        signatureDate: bogotaParts().date
+        signatureDate: bogotaParts().date,
+        allowPriorStartAndPendingArl: ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)
       });
       if (!formalization.valid) {
         toast(formalization.errors[0]);
@@ -8793,9 +8879,17 @@ function wireTeacherContractSignForm(overlay, documento) {
       if (!contentHash) throw new Error("No se pudo calcular la huella SHA-256 del documento.");
       const contractId = crypto.randomUUID();
       let parentContractId = null;
-      if (contract.version === "2026.2") {
-        const parentSnap = await getDoc(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(email, "2026.1")));
-        if (parentSnap.exists()) parentContractId = parentSnap.data()?.contractId || parentSnap.id;
+      if (["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)) {
+        const previousVersions = contract.version === TEACHER_NOTICE_CONTRACT_VERSION
+          ? ["2026.3", "2026.2", "2026.1"]
+          : contract.version === "2026.3" ? ["2026.2", "2026.1"] : ["2026.1"];
+        for (const previousVersion of previousVersions) {
+          const parent = await readPreviousTeacherContractSignature(email, previousVersion);
+          if (parent) {
+            parentContractId = parent.contractId || parent.id;
+            break;
+          }
+        }
       }
       await setDoc(doc(APP_STATE.db, TEACHER_CONTRACT_SIGNATURES_COLLECTION, teacherContractSignatureId(email, contract.version)), {
         contractId,
@@ -8810,8 +8904,8 @@ function wireTeacherContractSignForm(overlay, documento) {
         documentReadConfirmed: true,
         readConfirmedAt: serverTimestamp(),
         readConfirmedAtClient: Date.now(),
-        manualVersion: contract.version === "2026.2" ? contract.defaults?.MANUAL_VERSION || null : null,
-        manualReadConfirmed: contract.version === "2026.2" ? true : null,
+        manualVersion: ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? contract.defaults?.MANUAL_VERSION || null : null,
+        manualReadConfirmed: ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? true : null,
         acceptedStatements: accepted,
         // Snapshot íntegro de lo que la persona vio y aceptó.
         snapshot: {
@@ -9220,6 +9314,7 @@ function renderAdminContratoTerms(body, email) {
 
   body.innerHTML = `
     <p class="adminMeta">Condiciones particulares (Anexo A) de <strong>${escapeHtml(label)}</strong> · ${escapeHtml(email)}. El valor por sesión vive aquí, no en el texto del contrato: cambiarlo después de firmado exige un otrosí.</p>
+    ${["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? '<p class="adminNote">La fecha de inicio debe reflejar la prestación real; la firma quedará registrada el día en que se realice. La ARL puede quedar pendiente para firmar, pero eso no acredita cobertura. Musicala y la contratista deben verificar las obligaciones aplicables antes de continuar la ejecución.</p>' : ""}
     ${aprobado ? '<p class="adminNote">✅ Ya está aprobado para firma en la versión vigente.</p>' : ""}
     <div class="contractTermsForm">
       ${[...grupos.entries()].map(([grupo, fields]) => `
@@ -9239,7 +9334,7 @@ function renderAdminContratoTerms(body, email) {
         </div>
       `).join("")}
     </div>
-    <div class="adminSubActions">
+    <div class="adminSubActions contractTermsActions">
       <p class="adminNote" id="contractTermsSaveFeedback" role="status" aria-live="polite">Condiciones cargadas. Guarda solo después de hacer cambios.</p>
       <p class="adminNote" id="contractTermsDefaultsHelp" hidden></p>
       <div>
@@ -9381,10 +9476,10 @@ function renderAdminContratoTerms(body, email) {
       const values = savedValues;
       ADMIN_STATE.contract.terms[email] = { ...(ADMIN_STATE.contract.terms[email] || {}), ...persisted, ...values };
 
-      const missing = contractFields.filter((field) => !OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) && !String(values[field.name] || "").trim());
+      const missing = contractFields.filter((field) => !(["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) && field.name === "arlRiskClass") && !OPTIONAL_TEACHER_CONTRACT_TERM_FIELDS.has(field.name) && !String(values[field.name] || "").trim());
       const documento = buildTeacherContractDocument(contract, values);
-      const formalization = contract.version === "2026.2"
-        ? validateTeacherContractFormalization({ terms: values, representativeDocument: contract.defaults?.REPRESENTANTE_DOCUMENTO, today: bogotaParts().date, signatureDate: bogotaParts().date })
+      const formalization = ["2026.2", "2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version)
+        ? validateTeacherContractFormalization({ terms: values, representativeDocument: contract.defaults?.REPRESENTANTE_DOCUMENTO, today: bogotaParts().date, signatureDate: bogotaParts().date, allowPriorStartAndPendingArl: ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) })
         : { valid: true, errors: [] };
       const invalidRates = !values.modalidadTarifas.length || values.modalidadTarifas.some((item) => !item.modalidad || !item.valor || !item.letras);
       const pendingInstitutional = Object.entries(contract.defaults || {})
@@ -9428,7 +9523,7 @@ function renderAdminContratoTerms(body, email) {
       // Los documentos marcados como obligatorios se verifican aquí: es el
       // punto donde coordinación habilita la firma.
       const expediente = APP_STATE.dossier.cache[email] || { states: {} };
-      const faltantes = signatureBlockers(getDossierRequirements(), expediente.states, dossierToday());
+      const faltantes = signatureBlockers(getDossierRequirements(), expediente.states, dossierToday()).filter((item) => !["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) || item.id !== "arl");
       if (faltantes.length) {
         const detalle = faltantes.map((item) => `• ${item.name} (${(DOSSIER_STATUS_META[item.status] || {}).label || item.status})`).join("\n");
         if (saveFeedback) saveFeedback.textContent = `Faltan ${faltantes.length} documento(s) obligatorio(s) del expediente.`;
@@ -9436,7 +9531,8 @@ function renderAdminContratoTerms(body, email) {
         return;
       }
 
-      if (!confirm(`Al aprobar, ${label} podrá leer y firmar la versión ${contract.version} de su contrato. ¿Continuar?`)) {
+      const arlNotice = ["2026.3", TEACHER_NOTICE_CONTRACT_VERSION].includes(contract.version) ? "\n\nLa firma no confirma cobertura ARL. Verifica y actualiza la afiliación, clase de riesgo y cobertura antes de continuar la ejecución cuando sean obligatorias." : "";
+      if (!confirm(`Al aprobar, ${label} podrá leer y firmar la versión ${contract.version} de su contrato.${arlNotice}\n\n¿Continuar?`)) {
         if (saveFeedback) saveFeedback.textContent = "Condiciones guardadas como borrador. La aprobación quedó pendiente.";
         return;
       }
@@ -9474,7 +9570,7 @@ function renderAdminContratoTerms(body, email) {
 function renderAdminContratoEditor(body, contract) {
   body.innerHTML = `
     <p class="adminMeta">Usa “## ” al inicio de una línea para crear un título, y {{VARIABLE}} para los datos que se llenan solos. Los contratos firmados permanecen en su copia y versión originales. Preparar la versión 2026.2 solo carga un borrador en este editor; no lo guarda ni lo activa hasta que coordinación lo revise y guarde expresamente.</p>
-    <div class="adminSubActions"><span></span><button class="btnGhost" id="contractPrepare20262" type="button">Preparar borrador 2026.2</button></div>
+    <div class="adminSubActions"><span></span><div><button class="btnGhost" id="contractPrepare20262" type="button">Preparar borrador 2026.2</button><button class="btnGhost" id="contractPrepare20263" type="button">Preparar borrador 2026.3</button></div></div>
     <div class="supportFields">
       <label>Título<input type="text" id="contractTitle" maxlength="160" value="${escapeHtml(contract.title)}" /></label>
       <label>Versión<input type="text" id="contractVersion" maxlength="20" value="${escapeHtml(contract.version)}" /></label>
@@ -9488,6 +9584,7 @@ function renderAdminContratoEditor(body, contract) {
         <label>${escapeHtml(key)}<input type="text" data-contract-default="${escapeHtml(key)}" value="${escapeHtml(contract.defaults[key])}" /></label>
       `).join("")}
     </div>
+    <p id="contractEditFeedback" class="contractEditFeedback" role="status" aria-live="polite" hidden></p>
     <div class="adminSubActions">
       <span></span>
       <div>
@@ -9497,7 +9594,7 @@ function renderAdminContratoEditor(body, contract) {
     </div>
   `;
 
-  $("#contractPrepare20262", body)?.addEventListener("click", () => {
+  const prepareDraft = (prepare, version) => {
     try {
       const source = {
         ...contract,
@@ -9506,18 +9603,20 @@ function renderAdminContratoEditor(body, contract) {
         body: $("#contractBody", body).value,
         annexes: JSON.parse($("#contractAnnexes", body).value)
       };
-      const draft = prepareTeacherContract2026_2(source);
+      const draft = prepare(source);
       $("#contractVersion", body).value = draft.version;
       $("#contractTitle", body).value = draft.title;
       $("#contractIntro", body).value = draft.intro;
       $("#contractBody", body).value = draft.body;
       $("#contractAnnexes", body).value = JSON.stringify(draft.annexes, null, 2);
-      toast("Borrador 2026.2 cargado en el editor. Revísalo; aún no se ha guardado ni activado.");
+      toast(`Borrador ${version} cargado en el editor. Revísalo; aún no se ha guardado ni activado.`);
     } catch (error) {
       console.error("No se pudo preparar el borrador 2026.2", error);
       toast("No pude preparar el borrador. Revisa que el campo de anexos tenga JSON válido.");
     }
-  });
+  };
+  $("#contractPrepare20262", body)?.addEventListener("click", () => prepareDraft(prepareTeacherContract2026_2, "2026.2"));
+  $("#contractPrepare20263", body)?.addEventListener("click", () => prepareDraft(prepareTeacherContract2026_3, "2026.3"));
 
   $("#contractEditCancel", body)?.addEventListener("click", () => {
     ADMIN_STATE.contract.editingText = false;
@@ -9525,26 +9624,48 @@ function renderAdminContratoEditor(body, contract) {
     ADMIN_STATE.contract.editingTextReturnEmail = "";
     renderAdminBody();
   });
-  $("#contractEditSave", body)?.addEventListener("click", async () => {
+  body.querySelectorAll("input, textarea").forEach((field) => field.addEventListener("input", () => {
+    const feedback = $("#contractEditFeedback", body);
+    if (feedback?.dataset.state === "success") {
+      feedback.hidden = false;
+      feedback.dataset.state = "pending";
+      feedback.textContent = "Tienes cambios nuevos sin guardar.";
+    }
+  }));
+  $("#contractEditSave", body)?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const feedback = $("#contractEditFeedback", body);
+    const showFeedback = (message, state) => {
+      feedback.hidden = false;
+      feedback.textContent = message;
+      feedback.dataset.state = state;
+    };
     const version = $("#contractVersion", body).value.trim();
     const title = $("#contractTitle", body).value.trim();
     const text = $("#contractBody", body).value.trim();
     let annexes;
     try { annexes = JSON.parse($("#contractAnnexes", body).value); }
-    catch (_) { toast("Los anexos deben tener formato JSON válido."); return; }
+    catch (_) { showFeedback("No se guardó: los anexos deben tener formato JSON válido.", "error"); return; }
     if (!Array.isArray(annexes) || annexes.some((item) => !item?.id || !item?.title || typeof item?.body !== "string")) {
-      toast("Cada anexo debe tener id, título y cuerpo de texto."); return;
+      showFeedback("No se guardó: cada anexo debe tener id, título y cuerpo de texto.", "error"); return;
     }
-    if (!version || !title || !text) { toast("Completa versión, título y contenido."); return; }
+    if (!version || !title || !text) { showFeedback("No se guardó: completa versión, título y contenido.", "error"); return; }
     // El id de cada firma es "correo__version" y las reglas de Firestore lo
     // verifican. Si la versión trae espacios o signos, el id no coincidiría y
     // Firestore rechazaría la firma: mejor no dejar escribirla así.
     if (!/^[\w.-]+$/.test(version)) {
-      toast("La versión solo admite letras, números, punto, guion y guion bajo. Ej: 2026.1");
+      showFeedback("No se guardó: la versión solo admite letras, números, punto, guion y guion bajo. Ej: 2026.1", "error");
       return;
     }
     const defaults = { ...contract.defaults };
     body.querySelectorAll("[data-contract-default]").forEach((input) => { defaults[input.dataset.contractDefault] = input.value.trim(); });
+    const controls = Array.from(body.querySelectorAll("input, textarea, button"));
+    const disabledBefore = controls.map((control) => control.disabled);
+    controls.forEach((control) => { control.disabled = true; });
+    button.textContent = "Guardando…";
+    showFeedback("Guardando contrato y verificando los datos en el servidor…", "pending");
+    let written = false;
+    const slowTimer = setTimeout(() => showFeedback("La conexión está tardando. El guardado sigue pendiente; no cierres esta pantalla hasta ver la confirmación.", "pending"), 10000);
     try {
       const payload = {
         version,
@@ -9559,22 +9680,26 @@ function renderAdminContratoEditor(body, contract) {
       };
       const contractRef = doc(APP_STATE.db, "app_config", TEACHER_CONTRACT_DOC_ID);
       await setDoc(contractRef, payload);
+      written = true;
       const savedContract = await getDocFromServer(contractRef);
       if (!savedContract.exists()) throw new Error("No encontré el contrato después de guardarlo.");
       const savedData = savedContract.data() || {};
-      if (String(savedData.version || "") !== version || Object.entries(defaults).some(([key, value]) => String(savedData.defaults?.[key] ?? "").trim() !== String(value ?? "").trim())) {
-        throw new Error("Los valores institucionales guardados no coinciden con los enviados.");
+      const canonical = (value) => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object"
+        ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
+      if (["version", "title", "intro", "body", "annexes", "defaults"].some((key) => JSON.stringify(canonical(savedData[key])) !== JSON.stringify(canonical(payload[key])))) {
+        throw new Error("El contenido guardado no coincide con lo enviado.");
       }
       APP_STATE.contract.doc = normalizeTeacherContract(savedData);
-      ADMIN_STATE.contract.editingText = false;
-      ADMIN_STATE.contract.termsEmail = ADMIN_STATE.contract.editingTextReturnEmail || "";
-      ADMIN_STATE.contract.editingTextReturnEmail = "";
-      await loadContractAdminData();
-      toast("Contrato actualizado y verificado. Si se completaron los valores pendientes, vuelve a aprobar las condiciones de la docente.");
-      renderAdminBody();
+      ADMIN_STATE.contract.doc = APP_STATE.contract.doc;
+      $("#contractEditCancel", body).textContent = "Volver";
+      showFeedback("Contrato guardado y verificado correctamente. Si completaste valores pendientes, vuelve a aprobar las condiciones de la docente.", "success");
     } catch (error) {
       console.error("No se pudo guardar el contrato", error);
-      toast("No pude guardar el contrato. Revisa permisos/reglas.");
+      showFeedback(written ? "Se envió el guardado, pero no pudimos verificarlo. Conserva los cambios y vuelve a intentar cuando tengas conexión." : "No se pudo confirmar el guardado. Conserva los cambios, revisa la conexión o los permisos e intenta de nuevo.", "error");
+    } finally {
+      clearTimeout(slowTimer);
+      controls.forEach((control, index) => { control.disabled = disabledBefore[index]; });
+      button.textContent = "Guardar contrato";
     }
   });
 }
@@ -10640,7 +10765,7 @@ function getBibliotecaAccess() {
   const especialidades = Array.isArray(docData.especialidades)
     ? docData.especialidades.map(normalizeText).filter(Boolean)
     : [];
-  return { all: false, areas, especialidades };
+  return { all: !areas.length && !especialidades.length, areas, especialidades };
 }
 
 function canSeeRecurso(recurso, access) {
@@ -10828,7 +10953,7 @@ function renderBiblioteca(body, visibles, access) {
     .sort((a, b) => a.localeCompare(b, "es"));
 
   const accessLabel = access.all
-    ? "Vista de administrador: biblioteca completa"
+    ? "Biblioteca completa"
     : `Tus áreas: ${access.areas.join(", ") || "—"}${access.especialidades.length ? ` · Especialidades: ${access.especialidades.join(", ")}` : ""}`;
 
   // Si la carpeta guardada ya no existe (cambio de filtros/datos), vuelve al inicio.
@@ -11279,6 +11404,7 @@ async function handleAuthorizedUser(user, managed = null) {
 
 async function handleUnauthorizedUser(auth, reason = "") {
   stopSessionContractAccessSync();
+  closeBibliotecaModule();
   toast(reason === "expired"
     ? "Tu acceso temporal venció. Pídele a coordinación que lo renueve 🗓️"
     : "Tu correo no está autorizado para este hub 🫠");
