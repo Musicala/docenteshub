@@ -24,7 +24,7 @@ import {
    - Bitácoras de clase
 */
 
-const BUILD = "2026-12-14.1";
+const BUILD = "2026-12-14.2";
 const PENDING_CLASS_LOGS_URL = "https://bitacoras-pendientes-musicala.web.app/";
 const PENDING_CLASS_LOGS_COLLECTION = "expected_class_logs";
 
@@ -5250,7 +5250,13 @@ async function saveHubUser(email, data) {
   const check = await getDocFromServer(ref);
   if (!check.exists()) throw new Error("No se pudo verificar el docente guardado en Firestore.");
   const saved = check.data() || {};
-  if (Object.entries(data).some(([key, value]) => JSON.stringify(saved[key]) !== JSON.stringify(value))) {
+  // Firestore devuelve las claves de los mapas en orden alfabético: se comparan
+  // sin importar el orden (si no, «vinculaciones» nunca coincidía y el editor
+  // decía que no guardó aunque sí lo hizo · 14 dic).
+  const stable = (v) => Array.isArray(v) ? `[${v.map(stable).join(",")}]`
+    : v && typeof v === "object" ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(",")}}`
+    : JSON.stringify(v);
+  if (Object.entries(data).some(([key, value]) => stable(saved[key]) !== stable(value))) {
     throw new Error("Los datos verificados no coinciden con el docente que intentaste guardar.");
   }
   await setDoc(doc(APP_STATE.db, "teacherDirectory", email), {
@@ -5509,12 +5515,15 @@ function openDocenteEditor(email) {
           <select id="docEmploymentType"><option value="staff" ${employmentType === "staff" ? "selected" : ""}>Docente de planta</option><option value="support_contractor" ${employmentType === "support_contractor" ? "selected" : ""}>Docente de apoyo</option></select>
         </div>
       </div>
-      <div class="docContracts">
-        <span class="docEditField">Contratos (con fechas)</span>
-        <p class="adminNote" style="margin:2px 0 6px">El CRM toma de aquí el contrato vigente de cada día: con <b>laboral</b> se agenda en su jornada fija; con <b>prestación</b> se le pregunta antes de cada clase. Cuando cambie el contrato, cierra el anterior con su fecha final y agrega el nuevo. Deja «hasta» vacío si no tiene fecha de fin. No uses «No viene» para marcar el fin de un contrato.</p>
-        <div id="docContractRows"></div>
-        <button class="btnGhost" id="docContractAdd" type="button">+ Agregar contrato</button>
-      </div>
+      <section class="docContracts" aria-labelledby="docContractsTitle">
+        <div class="docContractsHead">
+          <span class="docEditField" id="docContractsTitle">Contratos</span>
+          <button class="btnGhost docContractAddBtn" id="docContractAdd" type="button">+ Agregar</button>
+        </div>
+        <p class="docContractsHelp">El CRM usa el contrato vigente de cada día. Al cambiar de contrato, pon fecha final al anterior y agrega el nuevo. Deja «Hasta» vacío si no tiene fin.</p>
+        <div id="docContractRows" class="docContractList"></div>
+        <p class="docContractsEmpty" id="docContractsEmpty">Sin contratos registrados.</p>
+      </section>
       ${inBase
         ? `<p class="adminNote" style="margin-top:8px">Esta docente viene de la base de código: su correo no se puede cambiar desde el panel.</p>`
         : `<p class="adminNote" style="margin-top:8px">Si cambias el correo, se migran sus áreas, botones y vigencia de acceso al correo nuevo, y el anterior deja de tener acceso.</p>`}
@@ -5534,20 +5543,45 @@ function openDocenteEditor(email) {
 
   // Contratos con fechas: los lee el CRM (sincronización cada hora).
   const contractRows = $("#docContractRows", dialog);
+  const todayIso = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(new Date());
+  const refreshContractState = () => {
+    const rows = $$(".docContractRow", contractRows);
+    $("#docContractsEmpty", dialog).hidden = rows.length > 0;
+    const hoy = todayIso();
+    rows.forEach((row) => {
+      const desde = $("[data-c=desde]", row).value;
+      const hasta = $("[data-c=hasta]", row).value;
+      const chip = $(".docContractChip", row);
+      const [txt, cls] = !desde ? ["Sin fecha", "is-empty"]
+        : desde > hoy ? ["Próximo", "is-next"]
+        : hasta && hasta < hoy ? ["Terminó", "is-ended"]
+        : ["Vigente", "is-active"];
+      chip.textContent = txt;
+      chip.className = `docContractChip ${cls}`;
+      row.classList.toggle("is-active", cls === "is-active");
+    });
+  };
   const addContractRow = (v = {}) => {
     const row = document.createElement("div");
     row.className = "docContractRow";
-    row.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px";
     row.innerHTML = `
-      <select data-c="tipo" aria-label="Tipo de contrato"><option value="laboral" ${v.tipo === "laboral" ? "selected" : ""}>Laboral</option><option value="prestacion" ${v.tipo === "prestacion" ? "selected" : ""}>Prestación de servicios</option></select>
-      <label>desde <input type="date" data-c="desde" value="${escapeHtml(v.desde || "")}" /></label>
-      <label>hasta <input type="date" data-c="hasta" value="${escapeHtml(v.hasta || "")}" /></label>
-      <input type="text" data-c="nota" placeholder="Nota (opcional)" maxlength="200" value="${escapeHtml(v.nota || "")}" style="flex:1;min-width:120px" />
-      <button class="btnGhost" type="button" data-c="quitar" title="Quitar este contrato">✕</button>`;
-    $("[data-c=quitar]", row).addEventListener("click", () => row.remove());
+      <div class="docContractTop">
+        <select data-c="tipo" aria-label="Tipo de contrato"><option value="laboral" ${v.tipo === "laboral" ? "selected" : ""}>Laboral</option><option value="prestacion" ${v.tipo !== "laboral" ? "selected" : ""}>Prestación de servicios</option></select>
+        <span class="docContractChip"></span>
+        <button class="docContractRemove" type="button" data-c="quitar" title="Quitar este contrato" aria-label="Quitar este contrato">✕</button>
+      </div>
+      <div class="docContractDates">
+        <label><span>Desde</span><input type="date" data-c="desde" value="${escapeHtml(v.desde || "")}" /></label>
+        <label><span>Hasta</span><input type="date" data-c="hasta" value="${escapeHtml(v.hasta || "")}" /></label>
+      </div>
+      <input class="docContractNote" type="text" data-c="nota" placeholder="Nota (opcional)" maxlength="200" value="${escapeHtml(v.nota || "")}" />`;
+    $("[data-c=quitar]", row).addEventListener("click", () => { row.remove(); refreshContractState(); });
+    row.querySelectorAll("input[type=date]").forEach((input) => input.addEventListener("change", refreshContractState));
     contractRows.appendChild(row);
+    refreshContractState();
   };
   (Array.isArray(md.vinculaciones) ? md.vinculaciones : []).forEach(addContractRow);
+  refreshContractState();
   $("#docContractAdd", dialog)?.addEventListener("click", () => addContractRow({ tipo: "prestacion" }));
   const readContracts = () => {
     const list = $$(".docContractRow", contractRows).map((row) => ({
@@ -5588,6 +5622,9 @@ function openDocenteEditor(email) {
     if (Array.isArray(md.especialidades)) payload.especialidades = md.especialidades;
     if (Array.isArray(md.visibleButtons)) payload.visibleButtons = md.visibleButtons;
 
+    const saveBtn = $("#docEditSave", dialog);
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Guardando…";
     try {
       const saved = await saveHubUser(newEmail, payload);
       if (newEmail !== email) {
@@ -5601,7 +5638,9 @@ function openDocenteEditor(email) {
       renderAdminBody();
     } catch (err) {
       console.error(err);
-      toast("No se pudo guardar. Revisa permisos/reglas.");
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Guardar";
+      toast(`No se pudo guardar: ${String(err?.message || err).slice(0, 120)}`);
     }
   });
 }
