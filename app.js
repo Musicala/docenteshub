@@ -24,7 +24,7 @@ import {
    - Bitácoras de clase
 */
 
-const BUILD = "2026-12-hogar.2";
+const BUILD = "2026-12-ayuda.3";
 const PENDING_CLASS_LOGS_URL = "https://bitacoras-pendientes-musicala.web.app/";
 const PENDING_CLASS_LOGS_COLLECTION = "expected_class_logs";
 
@@ -2764,7 +2764,7 @@ function renderTeacherManualPanel(mode) {
         <span>${escapeHtml(emailKey(APP_STATE.activeUser))}</span>
       </div>
       <button class="btnGoogle" id="teacherManualConfirm" type="button">${escapeHtml(buttonText)}</button>
-      ${isHome ? '<button class="home-emergency-button" type="button" data-home-emergency>Emergencia en Hogar</button>' : ""}
+      <button class="hub-help-bell" type="button" aria-label="Pedir ayuda" title="Pedir ayuda" aria-haspopup="dialog" data-home-emergency><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button>
     </div>
   `);
 
@@ -7105,6 +7105,7 @@ function renderSoportePanelHTML() {
       <h3><span aria-hidden="true">❓</span> ¿Cómo funciona esta app?</h3>
       <div class="supSteps">
         <div class="supStep">Revisa tu información y accesos asignados al iniciar sesión.</div>
+        <div class="supStep">Toca la campanita 🔔 de la esquina inferior para pedir ayuda en cualquier momento. Se abrirán las opciones de contacto. Si necesitas atención inmediata, elige «Llamar al 123».</div>
         <div class="supStep">Para clases en sede, registra ingreso y salida escaneando el QR.</div>
         <div class="supStep">Para clases a hogar o virtuales, usa el registro manual.</div>
         <div class="supStep">Al terminar tus clases, completa la bitácora para dejar evidencia.</div>
