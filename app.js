@@ -24,7 +24,7 @@ import {
    - Bitácoras de clase
 */
 
-const BUILD = "2026-12-14.2";
+const BUILD = "2026-12-hogar.2";
 const PENDING_CLASS_LOGS_URL = "https://bitacoras-pendientes-musicala.web.app/";
 const PENDING_CLASS_LOGS_COLLECTION = "expected_class_logs";
 
@@ -2732,6 +2732,24 @@ async function handleTeacherQrDecoded(decodedText) {
   });
 }
 
+document.addEventListener("click", event => {
+  const target = event.target.closest?.("[data-home-emergency]");
+  if (!target) return;
+  const dialog = $("#homeEmergencyDialog");
+  if (!dialog || dialog.open) return;
+  const canContact = Boolean(APP_STATE.db && APP_STATE.activeUser && canUseCoordinationMessages());
+  $("#homeEmergencyCoordination").hidden = !canContact;
+  $("#homeEmergencyChatHint").hidden = !canContact;
+  dialog.showModal();
+});
+
+$("#homeEmergencyCoordination")?.addEventListener("click", () => {
+  if (!APP_STATE.db || !APP_STATE.activeUser || !canUseCoordinationMessages()) return;
+  $("#homeEmergencyDialog")?.close();
+  if (teacherShiftModal && !teacherShiftModal.hidden) closeTeacherShiftModal();
+  openCoordinationMessages();
+});
+
 function renderTeacherManualPanel(mode) {
   const isHome = mode === "hogar";
   const title = isHome ? "Clase a hogar" : "Clase virtual";
@@ -2746,6 +2764,7 @@ function renderTeacherManualPanel(mode) {
         <span>${escapeHtml(emailKey(APP_STATE.activeUser))}</span>
       </div>
       <button class="btnGoogle" id="teacherManualConfirm" type="button">${escapeHtml(buttonText)}</button>
+      ${isHome ? '<button class="home-emergency-button" type="button" data-home-emergency>Emergencia en Hogar</button>' : ""}
     </div>
   `);
 
